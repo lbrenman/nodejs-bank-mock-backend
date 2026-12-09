@@ -1,15 +1,16 @@
 {
   "name": "legacy-core-mock",
-  "version": "1.3.0",
-  "description": "Mock legacy core banking backend: SOAP 1.1 + SOAP 1.2 + REST/JSON with WS-Security, Basic and API-key auth. Zero dependencies.",
+  "version": "1.4.0",
+  "description": "Mock legacy core banking backend: SOAP 1.1 + SOAP 1.2 + REST/JSON, admin CRUD and a browser console (backend_webapp), with WS-Security, Basic and API-key auth. Zero dependencies.",
   "private": true,
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "start:tls": "node server.js --tls",
     "start:open": "node server.js --no-auth",
-    "test": "node config_test.js && node smoke_test.js",
-    "config": "node server.js --show-config"
+    "test": "node config_test.js && node crud_test.js && node smoke_test.js",
+    "config": "node server.js --show-config",
+    "test:e2e": "python3 webapp_e2e_test.py"
   },
   "engines": {
     "node": ">=16"

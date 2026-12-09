@@ -1,0 +1,906 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>backend_webapp: core ledger</title>
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2312615A'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h11' stroke='%23F6F7F4' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style nonce="__CSP_NONCE__">
+:root {
+  color-scheme: light dark;
+  --paper: #F6F7F4;
+  --sheet: #FFFFFF;
+  --ink: #1C2430;
+  --soft: #56626E;
+  --rule: #CBD3CE;
+  --rule-strong: #9FAEA6;
+  --teal: #12615A;
+  --teal-text: #FFFFFF;
+  --red: #B3261E;
+  --band: #FBF0B5;
+  --band-edge: #D9B93A;
+  --hover: rgba(18, 97, 90, 0.07);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #12181B;
+    --sheet: #182025;
+    --ink: #E7ECEA;
+    --soft: #9AA8A2;
+    --rule: #2B3835;
+    --rule-strong: #4A5B57;
+    --teal: #4FB3A6;
+    --teal-text: #0B1513;
+    --red: #FF8A80;
+    --band: #4B4215;
+    --band-edge: #C9A92E;
+    --hover: rgba(79, 179, 166, 0.10);
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 14px/1.45 var(--sans);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+}
+[hidden] { display: none !important; }
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; letter-spacing: 0.005em; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.soft { color: var(--soft); }
+.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.debit { color: var(--red); }
+
+/* ---------- header ---------- */
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 20px; border-bottom: 1px solid var(--rule-strong); background: var(--paper); }
+.brand { display: flex; align-items: baseline; gap: 12px; margin-right: auto; }
+.brand h1 { font-size: 22px; }
+.brand span { color: var(--soft); font-size: 12px; }
+.session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.status { display: inline-flex; align-items: center; gap: 6px; color: var(--soft); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
+.dot.bad { background: var(--red); }
+.who { font-size: 13px; }
+.who b { font-weight: 600; }
+
+/* ---------- buttons and fields ---------- */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--sheet); cursor: pointer; white-space: nowrap; }
+.btn:hover:not(:disabled) { border-color: var(--teal); color: var(--teal); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn.primary { background: var(--teal); border-color: var(--teal); color: var(--teal-text); font-weight: 600; }
+.btn.primary:hover:not(:disabled) { color: var(--teal-text); filter: brightness(1.08); }
+.btn.danger { color: var(--red); border-color: var(--red); background: transparent; }
+.btn.danger:hover:not(:disabled) { color: var(--red); background: rgba(179, 38, 30, 0.08); border-color: var(--red); }
+.btn.quiet { border-color: transparent; background: transparent; color: var(--teal); padding-inline: 8px; }
+.btn.small { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+label { display: block; }
+.field { margin: 0 0 14px; }
+.field-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 4px; }
+.field-head label { font-weight: 600; font-size: 13px; }
+.stored { color: var(--soft); font-size: 12px; text-align: right; }
+.field .help { color: var(--soft); font-size: 12px; margin-top: 3px; }
+.field .error { color: var(--red); font-size: 13px; margin-top: 4px; font-weight: 600; }
+input[type=text], input[type=password], input[type=date], select {
+  width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--sheet); color: var(--ink);
+}
+input.invalid, select.invalid { border-color: var(--red); box-shadow: inset 3px 0 0 var(--red); }
+input[readonly], select:disabled { background: transparent; border-style: dashed; color: var(--ink); opacity: 1; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--soft); }
+.check input { width: 16px; height: 16px; accent-color: var(--teal); }
+.banner { margin: 0 0 14px; padding: 8px 12px; border-left: 3px solid var(--rule-strong); background: var(--hover); font-size: 13px; }
+.banner.error { border-left-color: var(--red); }
+.banner.note { border-left-color: var(--band-edge); }
+
+/* ---------- sign in ---------- */
+.login { margin: 8vh auto 0; width: min(400px, calc(100% - 32px)); }
+.login h2 { font-size: 28px; margin-bottom: 6px; }
+.login p { margin: 0 0 20px; color: var(--soft); }
+.login .actions { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+
+/* ---------- workspace ---------- */
+.workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 290px minmax(0, 1fr) 380px; grid-template-areas: "cust main insp"; }
+.pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.pane.cust { grid-area: cust; border-right: 1px solid var(--rule); }
+.pane.main { grid-area: main; border-right: 1px solid var(--rule); }
+.pane.insp { grid-area: insp; background: var(--sheet); }
+.pane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--rule); min-height: 52px; }
+.pane-head h2 { font-size: 18px; }
+.pane-head .sub { color: var(--soft); font-size: 12px; margin-top: 1px; }
+.pane-head > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.head-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; flex: none; }
+.pane-body { flex: 1; min-height: 0; overflow: auto; }
+.search { padding: 10px 16px; border-bottom: 1px solid var(--rule); }
+.section { display: flex; flex-direction: column; min-height: 0; }
+.section.accounts { flex: 0 1 40%; border-bottom: 1px solid var(--rule-strong); }
+.section.txns { flex: 1 1 60%; }
+.empty { padding: 22px 16px; color: var(--soft); }
+.empty .btn { margin-top: 10px; }
+
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; padding: 10px 16px; text-align: left; border: 0; border-bottom: 1px solid var(--rule); background: transparent; cursor: pointer; }
+.row:hover { background: var(--hover); }
+.row[aria-current="true"] { background: var(--band); box-shadow: inset 4px 0 0 var(--band-edge); }
+.row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.row .side { flex: none; }
+.row .name, .row .meta { display: block; }
+.row .name { font-weight: 600; }
+.row .meta { color: var(--soft); font-size: 12px; }
+.row .side { color: var(--soft); font-size: 12px; text-align: right; }
+
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; font-weight: 600; font-size: 12px; color: var(--soft); padding: 7px 12px; border-bottom: 1px solid var(--rule-strong); position: sticky; top: 0; background: var(--paper); z-index: 1; }
+th.num { text-align: right; }
+td { padding: 8px 12px; border-bottom: 1px solid var(--rule); vertical-align: baseline; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--hover); }
+tbody tr[aria-current="true"] { background: var(--band); box-shadow: inset 4px 0 0 var(--band-edge); }
+td .sub { color: var(--soft); font-size: 12px; }
+.status-frozen { color: var(--red); font-weight: 600; }
+.status-closed { color: var(--soft); text-decoration: line-through; }
+.balance-line { padding: 8px 16px; border-bottom: 1px solid var(--rule); display: flex; gap: 24px; flex-wrap: wrap; color: var(--soft); font-size: 13px; }
+.balance-line b { color: var(--ink); font-family: var(--serif); font-size: 16px; font-weight: 600; }
+
+/* ---------- inspector ---------- */
+.insp-body { padding: 16px; overflow: auto; flex: 1; min-height: 0; }
+.insp h2 { font-size: 20px; }
+.insp .lede { color: var(--soft); margin: 2px 0 16px; font-size: 13px; }
+.form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.form-danger { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.insp .idle { padding: 28px 16px; color: var(--soft); }
+
+/* ---------- activity log ---------- */
+.activity { border-top: 1px solid var(--rule-strong); background: var(--paper); }
+.activity summary { cursor: pointer; padding: 7px 20px; color: var(--soft); font-size: 13px; }
+.activity .log { max-height: 220px; overflow: auto; border-top: 1px solid var(--rule); font: 12px/1.5 var(--mono); }
+.log .call { border-bottom: 1px solid var(--rule); }
+.log .call > summary { display: flex; gap: 12px; padding: 4px 20px; color: var(--ink); }
+.log .call .m { width: 52px; font-weight: 600; }
+.log .call .p { flex: 1; overflow-wrap: anywhere; }
+.log .call .s.ok { color: var(--teal); }
+.log .call .s.err { color: var(--red); }
+.log pre { margin: 0; padding: 4px 20px 10px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--soft); }
+.log .tools { padding: 4px 20px; font-family: var(--sans); }
+
+/* ---------- dialogs and toasts ---------- */
+dialog { border: 1px solid var(--rule-strong); border-radius: 4px; background: var(--sheet); color: var(--ink); padding: 0; width: min(460px, calc(100% - 32px)); }
+dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
+.dlg-body { padding: 18px 20px 6px; }
+.dlg-body h3 { font-size: 19px; margin-bottom: 8px; }
+.dlg-body p { margin: 0 0 12px; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 18px; }
+.toasts { position: fixed; left: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 20; max-width: min(420px, calc(100% - 32px)); }
+.toast { padding: 9px 14px; background: var(--ink); color: var(--paper); border-radius: 3px; border-left: 4px solid var(--teal); font-size: 13px; }
+.toast.error { border-left-color: var(--red); }
+
+/* ---------- narrower screens ---------- */
+@media (max-width: 1099px) {
+  body { display: block; height: auto; }
+  .workspace { display: grid; grid-template-columns: 280px minmax(0, 1fr); grid-template-areas: "cust main" "insp insp"; }
+  .pane.cust, .pane.main { border-bottom: 1px solid var(--rule-strong); }
+  .pane.main { border-right: 0; }
+  .pane-body.cust-list { max-height: 60vh; }
+  .section.accounts, .section.txns { flex: none; }
+  .section .pane-body { max-height: 46vh; }
+}
+@media (max-width: 759px) {
+  .col-opened { display: none; }
+  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cust" "main" "insp"; }
+  .pane.cust { border-right: 0; }
+  .topbar { padding: 10px 14px; }
+  .btn { min-height: 38px; }
+  th, td { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast { animation: toast-in 0.18s ease-out; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+}
+</style>
+</head>
+<body>
+<header class="topbar" role="banner">
+  <div class="brand"><h1>Core ledger</h1><span>backend_webapp</span></div>
+  <div class="session" id="session" hidden>
+    <span class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Connected</span></span>
+    <span class="who" id="who"></span>
+    <button class="btn small" id="reloadBtn" type="button">Reload</button>
+    <button class="btn small" id="resetBtn" type="button">Reset demo data</button>
+    <button class="btn small" id="signOutBtn" type="button">Sign out</button>
+  </div>
+</header>
+
+<main id="loginView" class="login" hidden>
+  <h2>Sign in to the core ledger</h2>
+  <p>View and edit the customers, accounts and transactions held by the legacy core. Editing needs an account with the admin role; other roles can browse.</p>
+  <div class="banner error" id="loginError" role="alert" hidden></div>
+  <form id="loginForm" autocomplete="off" novalidate>
+    <div id="pwFields">
+      <div class="field"><div class="field-head"><label for="loginUser">User name</label></div><input type="text" id="loginUser" autocomplete="username" spellcheck="false" autocapitalize="off"></div>
+      <div class="field"><div class="field-head"><label for="loginPass">Password</label></div><input type="password" id="loginPass" autocomplete="current-password"></div>
+    </div>
+    <div id="keyFields" hidden>
+      <div class="field"><div class="field-head"><label for="loginKey">API key</label></div><input type="password" id="loginKey" autocomplete="off" spellcheck="false"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="remember"> Keep me signed in for this browser tab</label>
+    <div class="actions">
+      <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
+      <button class="btn quiet" type="button" id="toggleKey">Use an API key instead</button>
+    </div>
+  </form>
+</main>
+
+<div id="appView" class="workspace" hidden>
+  <section class="pane cust" aria-label="Customers">
+    <div class="pane-head"><div><h2>Customers</h2><div class="sub" id="custCount"></div></div><button class="btn small" id="newCustBtn" type="button">New customer</button></div>
+    <div class="search"><input type="text" id="search" placeholder="Search name, ID, email, city" aria-label="Search customers" autocomplete="off"></div>
+    <div class="pane-body cust-list" id="custList"></div>
+  </section>
+
+  <section class="pane main" aria-label="Accounts and transactions">
+    <div class="section accounts">
+      <div class="pane-head"><div><h2 id="acctTitle">Accounts</h2><div class="sub" id="acctSub"></div></div>
+        <div class="head-actions"><button class="btn small" id="transferBtn" type="button">Transfer money</button><button class="btn small" id="newAcctBtn" type="button">New account</button></div></div>
+      <div class="pane-body" id="acctBody"></div>
+    </div>
+    <div class="section txns">
+      <div class="pane-head"><div><h2 id="txnTitle">Transactions</h2><div class="sub" id="txnSub"></div></div><button class="btn small" id="newTxnBtn" type="button">Post transaction</button></div>
+      <div class="pane-body" id="txnBody"></div>
+    </div>
+  </section>
+
+  <aside class="pane insp" aria-label="Record details" id="inspector"></aside>
+</div>
+
+<details class="activity" id="activity" hidden>
+  <summary id="activitySummary">API activity</summary>
+  <div class="log" id="log"></div>
+</details>
+
+<dialog id="dlg"><div class="dlg-body" id="dlgBody"></div><div class="dlg-actions" id="dlgActions"></div></dialog>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+<script nonce="__CSP_NONCE__">
+(function () {
+  'use strict';
+
+  /* ================================================================ small helpers */
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  function el(tag, props) {
+    const n = document.createElement(tag);
+    const kids = Array.prototype.slice.call(arguments, 2);
+    Object.keys(props || {}).forEach(function (k) {
+      const v = props[k];
+      if (v === undefined || v === null || v === false) return;
+      if (k === 'class') n.className = v;
+      else if (k === 'text') n.textContent = v;
+      else if (k.slice(0, 2) === 'on' && typeof v === 'function') n.addEventListener(k.slice(2), v);
+      else if (v === true) n.setAttribute(k, '');
+      else n.setAttribute(k, String(v));
+    });
+    (function add(list) {
+      list.forEach(function (kid) {
+        if (kid === null || kid === undefined || kid === false) return;
+        if (Array.isArray(kid)) return add(kid);
+        n.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+      });
+    })(kids);
+    return n;
+  }
+  const clear = (n) => { while (n.firstChild) n.removeChild(n.firstChild); };
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
+
+  const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  const fmtMoney = (cents) => usd.format(cents / 100).replace('-', '\u2212');
+  function centsToInput(c) { const a = Math.abs(c); return (c < 0 ? '-' : '') + Math.floor(a / 100) + '.' + pad2(a % 100); }
+  function parseMoney(s) {
+    const t = String(s).trim().replace(/[$,\s]/g, '');
+    if (!/^-?\d+(\.\d{1,2})?$/.test(t)) return null;
+    const neg = t[0] === '-';
+    const parts = t.replace('-', '').split('.');
+    const c = Number(parts[0]) * 100 + Number(((parts[1] || '') + '00').slice(0, 2));
+    return Number.isSafeInteger(c) ? (neg ? -c : c) || 0 : null;
+  }
+  const todayYmd = () => { const d = new Date(); return String(d.getFullYear()) + pad2(d.getMonth() + 1) + pad2(d.getDate()); };
+  const ymdToIso = (y) => (/^\d{8}$/.test(y || '') ? y.slice(0, 4) + '-' + y.slice(4, 6) + '-' + y.slice(6) : '');
+  const isoToYmd = (s) => String(s || '').replace(/-/g, '');
+  function fmtDate(y) {
+    if (!/^\d{8}$/.test(y || '')) return y || '';
+    return new Date(Date.UTC(+y.slice(0, 4), +y.slice(4, 6) - 1, +y.slice(6, 8))).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' });
+  }
+  const STATUS = { A: 'Active', C: 'Closed', F: 'Frozen' };
+  const ACCT_TYPE = { CHK: 'Checking', SAV: 'Savings' };
+  const TXN_TYPE = { DEP: 'Deposit', WDL: 'Withdrawal', XFR: 'Transfer', FEE: 'Fee', POS: 'Card purchase', ACH: 'ACH', ADJ: 'Adjustment' };
+  const last4 = (a) => '\u2022\u2022' + String(a).slice(-4);
+  const fullName = (c) => (c ? c.FirstName + ' ' + c.LastName : '');
+  const signedCents = (t) => (t.DrCrInd === 'C' ? t.AmtCents : -t.AmtCents);
+
+  /* ================================================================ state */
+  const state = {
+    auth: null,            // { header, value } sent with every call
+    me: null,              // /api/v1/me
+    customers: [], accounts: [], txns: [],
+    selCust: null, selAcct: null, selTxn: null,
+    inspector: null,       // { kind: 'customer'|'account'|'txn', id: string|null (null = new) }
+    dirty: false, filter: '', calls: [],
+  };
+  const canEdit = () => !!(state.me && state.me.CanAdminister);
+  const canTransfer = () => !!(state.me && state.me.CanTransfer);
+
+  /* ================================================================ API */
+  function authHeaders() { return state.auth ? { [state.auth.header]: state.auth.value } : {}; }
+  function logCall(entry) {
+    state.calls.unshift(entry);
+    if (state.calls.length > 40) state.calls.pop();
+    renderLog();
+  }
+  async function api(method, path, body, opts) {
+    const o = opts || {};
+    const started = performance.now();
+    const headers = Object.assign({ Accept: 'application/json' }, authHeaders());
+    let payload;
+    if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+    let res = null, text = '', data = null, networkError = null;
+    try {
+      // credentials: 'omit' keeps the browser out of HTTP authentication: a 401 with a Basic challenge must not open the
+      // browser's own login dialog over this page, and nothing is cached outside the page's own (optional) tab storage.
+      res = await fetch(path, { method: method, headers: headers, body: payload, cache: 'no-store', credentials: 'omit' });
+      text = await res.text();
+      try { data = JSON.parse(text); } catch (e) { data = null; }
+    } catch (e) { networkError = e; }
+    logCall({ time: new Date(), method: method, path: path, status: networkError ? 0 : res.status, ms: Math.round(performance.now() - started),
+      req: payload === undefined ? '' : JSON.stringify(body, null, 2), res: networkError ? String(networkError) : (data ? JSON.stringify(data, null, 2) : text).slice(0, 6000) });
+    if (networkError) return { ok: false, status: 0, data: null, networkError: networkError };
+    if (res.status === 401 && !o.keepSession) signOut('The server did not accept your sign-in. Please sign in again.');
+    return { ok: res.ok, status: res.status, data: data };
+  }
+
+  /* ================================================================ sign in and out */
+  function encodeBasic(user, pass) {
+    const bytes = new TextEncoder().encode(user + ':' + pass);
+    let bin = '';
+    bytes.forEach((b) => { bin += String.fromCharCode(b); });
+    return 'Basic ' + btoa(bin);
+  }
+  function showLogin(message) {
+    $('#loginView').hidden = false; $('#appView').hidden = true; $('#session').hidden = true; $('#activity').hidden = true;
+    const box = $('#loginError');
+    box.hidden = !message;
+    box.textContent = message || '';
+    $('#loginPass').value = ''; $('#loginKey').value = '';
+    (useKey ? $('#loginKey') : ($('#loginUser').value ? $('#loginPass') : $('#loginUser'))).focus();
+  }
+  function signOut(message) {
+    state.auth = null; state.me = null; state.customers = []; state.accounts = []; state.txns = [];
+    state.selCust = state.selAcct = state.selTxn = null; state.inspector = null; state.dirty = false;
+    try { sessionStorage.removeItem('coreLedgerAuth'); } catch (e) { /* storage unavailable */ }
+    showLogin(message);
+  }
+  let useKey = false;
+  async function attemptLogin(auth, remember) {
+    state.auth = auth;
+    const r = await api('GET', '/api/v1/me', undefined, { keepSession: true });
+    if (r.status === 0) { state.auth = null; return { ok: false, message: 'Cannot reach the server at ' + location.origin + '. Check that it is running.' }; }
+    if (!r.ok) { state.auth = null; return { ok: false, message: r.status === 401 ? (auth.header === 'X-API-Key' ? 'That API key was not accepted.' : 'That user name and password were not accepted. Check them and try again.') : 'The server answered ' + r.status + ': ' + ((r.data && r.data.RespMsg) || 'unexpected response') + '.' }; }
+    state.me = r.data;
+    try { if (remember) sessionStorage.setItem('coreLedgerAuth', JSON.stringify(auth)); else sessionStorage.removeItem('coreLedgerAuth'); } catch (e) { /* storage unavailable */ }
+    return { ok: true };
+  }
+  async function enterApp() {
+    $('#loginView').hidden = true; $('#appView').hidden = false; $('#session').hidden = false; $('#activity').hidden = false;
+    $('#who').replaceChildren(el('b', { text: state.me.User }), ' (' + state.me.Role + ')');
+    $('#resetBtn').hidden = !canEdit();
+    await loadCore();
+  }
+
+  /* ================================================================ data */
+  function setStatus(ok, text) { $('#dot').className = 'dot' + (ok ? '' : ' bad'); $('#statusText').textContent = text; }
+  async function loadCore(opts) {
+    const o = opts || {};
+    const [c, a] = await Promise.all([api('GET', '/api/v1/customers'), api('GET', '/api/v1/accounts')]);
+    if (!c.ok || !a.ok) { if (c.status !== 401 && a.status !== 401) setStatus(false, 'Could not load data'); return false; }
+    state.customers = c.data.Customers.slice().sort((x, y) => natural(x.CustId, y.CustId));
+    state.accounts = a.data.Accounts;
+    setStatus(true, 'Connected, loaded ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    if (!state.customers.some((x) => x.CustId === state.selCust)) state.selCust = state.customers.length ? state.customers[0].CustId : null;
+    const accts = acctsOf(state.selCust);
+    if (!accts.some((x) => x.AcctNum === state.selAcct)) state.selAcct = accts.length ? accts[0].AcctNum : null;
+    await loadTxns();
+    if (o.selTxn) state.selTxn = o.selTxn;
+    if (o.inspector !== undefined) state.inspector = o.inspector;
+    else if (!o.keepInspector) state.inspector = state.selCust ? { kind: 'customer', id: state.selCust } : null;
+    renderAll();
+    return true;
+  }
+  async function loadTxns() {
+    state.txns = []; state.selTxn = null;
+    if (!state.selAcct) return;
+    const r = await api('GET', '/api/v1/accounts/' + encodeURIComponent(state.selAcct) + '/transactions?MaxRows=100');
+    if (r.ok) state.txns = r.data.Transactions || [];
+  }
+  const acctsOf = (custId) => state.accounts.filter((a) => a.CustId === custId);
+  const custById = (id) => state.customers.find((c) => c.CustId === id);
+  const acctByNum = (n) => state.accounts.find((a) => a.AcctNum === n);
+
+  /* ================================================================ dialogs, toasts */
+  const dlg = $('#dlg');
+  function openDialog(build) {
+    return new Promise(function (resolve) {
+      clear($('#dlgBody')); clear($('#dlgActions'));
+      const close = (v) => { dlg.close(); resolve(v); };
+      build($('#dlgBody'), $('#dlgActions'), close);
+      dlg.addEventListener('close', function once() { dlg.removeEventListener('close', once); resolve(undefined); });
+      dlg.showModal();
+    });
+  }
+  function confirmDialog(o) {
+    return openDialog(function (body, actions, close) {
+      body.append(el('h3', { text: o.title }), ...(o.paragraphs || []).map((t) => el('p', { text: t })));
+      actions.append(el('button', { class: 'btn', type: 'button', text: o.cancelLabel || 'Cancel', onclick: () => close(false) }),
+        el('button', { class: 'btn ' + (o.danger ? 'danger' : 'primary'), type: 'button', text: o.confirmLabel, onclick: () => close(true) }));
+    }).then((v) => v === true);
+  }
+  function toast(message, kind) {
+    const t = el('div', { class: 'toast' + (kind === 'error' ? ' error' : ''), text: message });
+    $('#toasts').append(t);
+    setTimeout(() => t.remove(), kind === 'error' ? 7000 : 3500);
+  }
+  async function discardOk() {
+    if (!state.dirty) return true;
+    const ok = await confirmDialog({ title: 'Discard your changes?', paragraphs: ['The record on the right has edits that are not saved.'], confirmLabel: 'Discard changes', danger: true, cancelLabel: 'Keep editing' });
+    if (ok) state.dirty = false;
+    return ok;
+  }
+
+  /* ================================================================ rendering: lists */
+  function renderAll() { renderCustomers(); renderAccounts(); renderTxns(); renderInspector(); applyRoleState(); }
+  function applyRoleState() {
+    const edit = canEdit();
+    $('#newCustBtn').disabled = !edit; $('#newAcctBtn').disabled = !edit || !state.selCust; $('#newTxnBtn').disabled = !edit || !state.selAcct;
+    $('#transferBtn').disabled = !canTransfer() || !state.selAcct; $('#transferBtn').hidden = !canTransfer();
+    const why = 'Editing needs an account with the admin role';
+    ['newCustBtn', 'newAcctBtn', 'newTxnBtn'].forEach((id) => { const b = $('#' + id); if (!edit) b.title = why; else b.removeAttribute('title'); });
+  }
+  function renderCustomers() {
+    const list = $('#custList');
+    clear(list);
+    const q = state.filter.trim().toLowerCase();
+    const shown = state.customers.filter((c) => !q || [c.CustId, c.FirstName, c.LastName, c.Email, c.City, c.Phone].filter(Boolean).join(' ').toLowerCase().includes(q));
+    $('#custCount').textContent = state.customers.length + (state.customers.length === 1 ? ' customer' : ' customers') + (q ? ', ' + shown.length + ' shown' : '');
+    if (!shown.length) {
+      list.append(el('div', { class: 'empty' }, q ? 'No customer matches "' + state.filter + '".' : 'There are no customers yet.',
+        !q && canEdit() ? el('div', {}, el('button', { class: 'btn', type: 'button', text: 'Add the first customer', onclick: () => startNew('customer') })) : null));
+      return;
+    }
+    shown.forEach(function (c) {
+      const n = acctsOf(c.CustId).length;
+      list.append(el('button', { class: 'row', type: 'button', 'aria-current': c.CustId === state.selCust ? 'true' : 'false', onclick: () => selectCustomer(c.CustId) },
+        el('span', {}, el('span', { class: 'name', text: fullName(c) }), el('span', { class: 'meta', text: c.CustId + (c.City ? ', ' + c.City + (c.State ? ' ' + c.State : '') : '') })),
+        el('span', { class: 'side', text: n + (n === 1 ? ' account' : ' accounts') })));
+    });
+  }
+  function renderAccounts() {
+    const body = $('#acctBody');
+    clear(body);
+    const cust = custById(state.selCust);
+    $('#acctTitle').textContent = cust ? 'Accounts of ' + fullName(cust) : 'Accounts';
+    const list = acctsOf(state.selCust);
+    $('#acctSub').textContent = cust ? list.length + (list.length === 1 ? ' account' : ' accounts') : 'Select a customer';
+    if (!cust) { body.append(el('div', { class: 'empty', text: 'Select a customer to see their accounts.' })); return; }
+    if (!list.length) {
+      body.append(el('div', { class: 'empty' }, 'This customer has no accounts.', canEdit() ? el('div', {}, el('button', { class: 'btn', type: 'button', text: 'Open an account', onclick: () => startNew('account') })) : null));
+      return;
+    }
+    const tbody = el('tbody');
+    list.forEach(function (a) {
+      tbody.append(el('tr', { tabindex: '0', 'aria-current': a.AcctNum === state.selAcct ? 'true' : 'false', onclick: () => selectAccount(a.AcctNum), onkeydown: rowKey(() => selectAccount(a.AcctNum)) },
+        el('td', {}, el('div', { text: last4(a.AcctNum) + ' ' + (ACCT_TYPE[a.AcctType] || a.AcctType) }), el('div', { class: 'sub', text: a.AcctNum })),
+        el('td', { class: a.Status === 'F' ? 'status-frozen' : a.Status === 'C' ? 'status-closed' : '', text: STATUS[a.Status] || a.Status }),
+        el('td', { class: 'num' + (a.CurrBalCents < 0 ? ' debit' : ''), text: fmtMoney(a.CurrBalCents) }),
+        el('td', { class: 'num', text: fmtMoney(a.AvailBalCents) }),
+        el('td', { class: 'col-opened', text: fmtDate(a.OpenDate) })));
+    });
+    body.append(el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Account' }), el('th', { scope: 'col', text: 'Status' }),
+      el('th', { scope: 'col', class: 'num', text: 'Balance' }), el('th', { scope: 'col', class: 'num', text: 'Available' }), el('th', { scope: 'col', class: 'col-opened', text: 'Opened' }))), tbody));
+  }
+  function renderTxns() {
+    const body = $('#txnBody');
+    clear(body);
+    const a = acctByNum(state.selAcct);
+    $('#txnTitle').textContent = a ? 'Transactions on ' + last4(a.AcctNum) + ' ' + (ACCT_TYPE[a.AcctType] || a.AcctType) : 'Transactions';
+    $('#txnSub').textContent = a ? (state.txns.length === 100 ? 'The latest 100 are shown' : state.txns.length + (state.txns.length === 1 ? ' transaction' : ' transactions')) : 'Select an account';
+    if (!a) { body.append(el('div', { class: 'empty', text: 'Select an account to see its transactions.' })); return; }
+    body.append(el('div', { class: 'balance-line' }, el('span', {}, 'Balance ', el('b', { class: a.CurrBalCents < 0 ? 'debit' : '', text: fmtMoney(a.CurrBalCents) })), el('span', {}, 'Available ', el('b', { text: fmtMoney(a.AvailBalCents) }))));
+    if (!state.txns.length) {
+      body.append(el('div', { class: 'empty' }, 'No transactions on this account.', canEdit() ? el('div', {}, el('button', { class: 'btn', type: 'button', text: 'Post the first transaction', onclick: () => startNew('txn') })) : null));
+      return;
+    }
+    const tbody = el('tbody');
+    state.txns.forEach(function (t) {
+      const debit = t.DrCrInd === 'D';
+      tbody.append(el('tr', { tabindex: '0', 'aria-current': t.TxnId === state.selTxn ? 'true' : 'false', onclick: () => selectTxn(t.TxnId), onkeydown: rowKey(() => selectTxn(t.TxnId)) },
+        el('td', { text: fmtDate(t.PostDate) }),
+        el('td', {}, el('div', { text: t.Descr }), el('div', { class: 'sub', text: (TXN_TYPE[t.TxnType] || t.TxnType) + ', ' + t.TxnId })),
+        el('td', { class: 'num' + (debit ? ' debit' : ''), text: (debit ? '\u2212' : '') + fmtMoney(t.AmtCents) }),
+        el('td', { class: 'num' + (t.RunBalCents < 0 ? ' debit' : ''), text: fmtMoney(t.RunBalCents) })));
+    });
+    body.append(el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Date' }), el('th', { scope: 'col', text: 'Description' }),
+      el('th', { scope: 'col', class: 'num', text: 'Amount' }), el('th', { scope: 'col', class: 'num', text: 'Balance after' }))), tbody));
+  }
+  const rowKey = (fn) => (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
+  function renderLog() {
+    const box = $('#log');
+    clear(box);
+    $('#activitySummary').textContent = 'API activity, ' + state.calls.length + (state.calls.length === 1 ? ' call' : ' calls') + ' made by this page';
+    box.append(el('div', { class: 'tools' }, el('button', { class: 'btn small', type: 'button', text: 'Clear the log', onclick: () => { state.calls = []; renderLog(); } })));
+    state.calls.forEach(function (c) {
+      box.append(el('details', { class: 'call' },
+        el('summary', {}, el('span', { class: 'm', text: c.method }), el('span', { class: 'p', text: c.path }), el('span', { class: 's ' + (c.status >= 200 && c.status < 300 ? 'ok' : 'err'), text: c.status || 'no reply' }), el('span', { class: 'soft', text: c.ms + ' ms' })),
+        c.req ? el('pre', { text: 'Request\n' + c.req }) : null, el('pre', { text: 'Response\n' + c.res })));
+    });
+  }
+
+  /* ================================================================ selection */
+  async function selectCustomer(id) {
+    if (!(await discardOk())) return;
+    state.selCust = id;
+    const accts = acctsOf(id);
+    state.selAcct = accts.length ? accts[0].AcctNum : null;
+    state.inspector = { kind: 'customer', id: id };
+    await loadTxns();
+    renderAll();
+  }
+  async function selectAccount(num) {
+    if (!(await discardOk())) return;
+    state.selAcct = num;
+    state.inspector = { kind: 'account', id: num };
+    await loadTxns();
+    renderAll();
+  }
+  async function selectTxn(id) {
+    if (!(await discardOk())) return;
+    state.selTxn = id;
+    state.inspector = { kind: 'txn', id: id };
+    renderTxns(); renderInspector();
+  }
+  async function startNew(kind) {
+    if (!(await discardOk())) return;
+    state.inspector = { kind: kind, id: null };
+    if (kind === 'txn') state.selTxn = null;
+    renderAll();
+    const first = $('#inspector input:not([readonly]), #inspector select:not(:disabled)');
+    if (first) first.focus();
+  }
+
+  /* ================================================================ rendering: inspector (forms) */
+  function fieldsFor(kind, isNew) {
+    if (kind === 'customer') return [
+      { key: 'CustId', label: 'Customer ID', kind: 'text', readonly: !isNew, maxlength: 20, help: isNew ? 'Leave empty to use the next free ID.' : null },
+      { key: 'FirstName', label: 'First name', kind: 'text', required: true, maxlength: 40 },
+      { key: 'LastName', label: 'Last name', kind: 'text', required: true, maxlength: 40 },
+      { key: 'SSN', label: 'Social security number', kind: 'text', required: true, placeholder: '123-45-6789', maxlength: 11 },
+      { key: 'DOB', label: 'Date of birth', kind: 'date', required: true, stored: (v) => (v ? 'stored as ' + isoToYmd(v) : '') },
+      { key: 'Email', label: 'Email', kind: 'text', maxlength: 80 },
+      { key: 'Phone', label: 'Phone', kind: 'text', maxlength: 20 },
+      { key: 'AddrLine1', label: 'Address', kind: 'text', maxlength: 80 },
+      { key: 'City', label: 'City', kind: 'text', maxlength: 40 },
+      { key: 'State', label: 'State', kind: 'text', maxlength: 2, placeholder: 'WI', upper: true },
+      { key: 'Zip', label: 'ZIP code', kind: 'text', maxlength: 10 },
+    ];
+    if (kind === 'account') return [
+      { key: 'AcctNum', label: 'Account number', kind: 'text', readonly: !isNew, maxlength: 10, help: isNew ? 'Leave empty to use the next free number.' : null },
+      { key: 'CustId', label: 'Owner', kind: 'select', required: true, options: state.customers.map((c) => ({ value: c.CustId, label: c.CustId + ' ' + fullName(c) })) },
+      { key: 'AcctType', label: 'Type', kind: 'select', required: true, stored: (v) => (v ? 'stored as ' + v : ''), options: [{ value: 'CHK', label: 'Checking' }, { value: 'SAV', label: 'Savings' }] },
+      { key: 'Status', label: 'Status', kind: 'select', required: true, stored: (v) => (v ? 'stored as ' + v : ''), options: [{ value: 'A', label: 'Active' }, { value: 'F', label: 'Frozen' }, { value: 'C', label: 'Closed' }] },
+      { key: 'CurrBalCents', label: 'Current balance', kind: 'money', required: true, stored: (v) => { const c = parseMoney(v); return c === null ? '' : 'stored as ' + c + ' cents'; } },
+      { key: 'AvailBalCents', label: 'Available balance', kind: 'money', required: true, stored: (v) => { const c = parseMoney(v); return c === null ? '' : 'stored as ' + c + ' cents'; } },
+      { key: 'OpenDate', label: 'Opened on', kind: 'date', required: true, stored: (v) => (v ? 'stored as ' + isoToYmd(v) : '') },
+    ];
+    return [
+      { key: 'PostDate', label: 'Date', kind: 'date', required: true, stored: (v) => (v ? 'stored as ' + isoToYmd(v) : '') },
+      { key: 'TxnType', label: 'Type', kind: 'select', required: true, stored: (v) => (v ? 'stored as ' + v : ''), options: Object.keys(TXN_TYPE).map((k) => ({ value: k, label: TXN_TYPE[k] })) },
+      { key: 'DrCrInd', label: 'Direction', kind: 'select', required: true, stored: (v) => (v ? 'stored as ' + v : ''), options: [{ value: 'D', label: 'Debit (money out)' }, { value: 'C', label: 'Credit (money in)' }] },
+      { key: 'AmtCents', label: 'Amount', kind: 'money', required: true, help: 'Enter a positive amount; the direction sets the sign.', stored: (v) => { const c = parseMoney(v); return c === null ? '' : 'stored as ' + c + ' cents'; } },
+      { key: 'Descr', label: 'Description', kind: 'text', required: true, maxlength: 40 },
+    ];
+  }
+  function recordToValues(kind, rec, isNew) {
+    const v = {};
+    if (kind === 'customer') {
+      ['CustId', 'FirstName', 'LastName', 'SSN', 'Email', 'Phone', 'AddrLine1', 'City', 'State', 'Zip'].forEach((k) => { v[k] = (rec && rec[k]) || ''; });
+      v.DOB = ymdToIso(rec && rec.DOB);
+    } else if (kind === 'account') {
+      v.AcctNum = (rec && rec.AcctNum) || '';
+      v.CustId = (rec && rec.CustId) || state.selCust || '';
+      v.AcctType = (rec && rec.AcctType) || 'CHK'; v.Status = (rec && rec.Status) || 'A';
+      v.CurrBalCents = rec ? centsToInput(rec.CurrBalCents) : '0.00';
+      v.AvailBalCents = rec ? centsToInput(rec.AvailBalCents) : '0.00';
+      v.OpenDate = ymdToIso(rec ? rec.OpenDate : todayYmd());
+    } else {
+      v.PostDate = ymdToIso(rec ? rec.PostDate : todayYmd());
+      v.TxnType = (rec && rec.TxnType) || 'DEP'; v.DrCrInd = (rec && rec.DrCrInd) || 'C';
+      v.AmtCents = rec ? centsToInput(rec.AmtCents) : ''; v.Descr = (rec && rec.Descr) || '';
+    }
+    return v;
+  }
+  // Where the inspector goes when a "new" form is cancelled
+  function fallbackInspector(kind) {
+    if (kind === 'txn') return state.selTxn ? { kind: 'txn', id: state.selTxn } : state.selAcct ? { kind: 'account', id: state.selAcct } : null;
+    if (kind === 'account' && state.selAcct) return { kind: 'account', id: state.selAcct };
+    return state.selCust ? { kind: 'customer', id: state.selCust } : null;
+  }
+  function currentRecord(ins) {
+    if (!ins || ins.id === null) return null;
+    if (ins.kind === 'customer') return custById(ins.id);
+    if (ins.kind === 'account') return acctByNum(ins.id);
+    return state.txns.find((t) => t.TxnId === ins.id);
+  }
+
+  function renderInspector() {
+    const root = $('#inspector');
+    clear(root);
+    state.dirty = false;
+    const ins = state.inspector;
+    if (!ins) { root.append(el('div', { class: 'idle', text: 'Select a customer to see and edit their details.' })); return; }
+    const isNew = ins.id === null;
+    const rec = currentRecord(ins);
+    if (!isNew && !rec) { root.append(el('div', { class: 'idle', text: 'That record no longer exists.' })); return; }
+    const readOnly = !canEdit();
+    const fields = fieldsFor(ins.kind, isNew);
+    const values = recordToValues(ins.kind, rec, isNew);
+    const names = { customer: 'customer', account: 'account', txn: 'transaction' };
+    const title = isNew ? 'New ' + names[ins.kind] : ins.kind === 'customer' ? fullName(rec) : ins.kind === 'account' ? last4(rec.AcctNum) + ' ' + (ACCT_TYPE[rec.AcctType] || rec.AcctType) : rec.Descr;
+    const lede = isNew ? (ins.kind === 'account' ? 'Opens a new account. An opening balance is recorded as a deposit.' : ins.kind === 'txn' ? 'Posts to ' + last4(state.selAcct) + ' and changes its balance.' : 'Adds a customer to the core.')
+      : ins.kind === 'customer' ? 'Customer ' + rec.CustId : ins.kind === 'account' ? 'Account ' + rec.AcctNum : 'Transaction ' + rec.TxnId + ' on ' + last4(state.selAcct) + ', balance after ' + fmtMoney(rec.RunBalCents);
+
+    const form = el('form', { novalidate: true, autocomplete: 'off' });
+    const banner = el('div', { class: 'banner error', role: 'alert', hidden: true });
+    const inputs = {}, errEls = {}, storedEls = {};
+    let availTouched = false;
+    const originalCurr = ins.kind === 'account' && rec ? rec.CurrBalCents : null;
+    const adjustNote = el('div', { class: 'banner note', hidden: true });
+
+    fields.forEach(function (f) {
+      const id = 'f-' + f.key;
+      let input;
+      if (f.kind === 'select') {
+        input = el('select', { id: id, name: f.key }, f.options.map((o) => el('option', { value: o.value, text: o.label })));
+        input.value = values[f.key];
+        if (readOnly) input.disabled = true;
+      } else {
+        input = el('input', { id: id, name: f.key, type: f.kind === 'date' ? 'date' : 'text', inputmode: f.kind === 'money' ? 'decimal' : null, maxlength: f.maxlength, placeholder: f.placeholder, spellcheck: 'false', autocomplete: 'off' });
+        input.value = values[f.key];
+        if (readOnly || f.readonly) input.readOnly = true;
+      }
+      inputs[f.key] = input;
+      const stored = el('span', { class: 'stored' });
+      storedEls[f.key] = stored;
+      const errEl = el('div', { class: 'error', hidden: true });
+      errEls[f.key] = errEl;
+      const refreshStored = () => { stored.textContent = f.stored ? f.stored(input.value) : ''; };
+      refreshStored();
+      input.addEventListener('input', function () {
+        if (f.upper) input.value = input.value.toUpperCase();
+        state.dirty = true; refreshStored(); input.classList.remove('invalid'); errEl.hidden = true;
+        if (ins.kind === 'account' && f.key === 'AvailBalCents') availTouched = true;
+        if (ins.kind === 'account' && f.key === 'CurrBalCents') accountBalanceHints();
+      });
+      input.addEventListener('change', function () { state.dirty = true; refreshStored(); });
+      form.append(el('div', { class: 'field' }, el('div', { class: 'field-head' }, el('label', { for: id, text: f.label + (f.required || f.readonly || readOnly ? '' : ' (optional)') }), stored), input, f.help ? el('div', { class: 'help', text: f.help }) : null, errEl));
+    });
+    // When the current balance changes, the available balance follows (unless it was edited by hand) and the page says what will be recorded.
+    function accountBalanceHints() {
+      const now = parseMoney(inputs.CurrBalCents.value);
+      if (now === null) { adjustNote.hidden = true; return; }
+      if (!availTouched && rec) { inputs.AvailBalCents.value = centsToInput(rec.AvailBalCents + (now - rec.CurrBalCents)); storedEls.AvailBalCents.textContent = 'stored as ' + parseMoney(inputs.AvailBalCents.value) + ' cents'; }
+      else if (!availTouched && isNew) { inputs.AvailBalCents.value = inputs.CurrBalCents.value; storedEls.AvailBalCents.textContent = 'stored as ' + parseMoney(inputs.AvailBalCents.value) + ' cents'; }
+      if (!isNew && originalCurr !== null && now !== originalCurr) {
+        const d = now - originalCurr;
+        adjustNote.textContent = 'Saving records an adjustment (ADJ) transaction of ' + (d > 0 ? 'a credit of ' : 'a debit of ') + fmtMoney(Math.abs(d)) + ', so the history still adds up.';
+        adjustNote.hidden = false;
+      } else adjustNote.hidden = true;
+    }
+
+    const actions = el('div', { class: 'form-actions' });
+    if (!readOnly) {
+      actions.append(el('button', { class: 'btn primary', type: 'submit', text: isNew ? 'Create ' + names[ins.kind] : 'Save changes' }));
+      actions.append(el('button', { class: 'btn', type: 'button', text: isNew ? 'Cancel' : 'Revert', onclick: async function () {
+        if (!(await discardOk())) return;
+        if (isNew) state.inspector = fallbackInspector(ins.kind);
+        renderInspector(); renderTxns();
+      } }));
+    }
+    form.addEventListener('submit', function (e) { e.preventDefault(); if (!readOnly) saveRecord(ins, rec, fields, inputs, errEls, banner, actions); });
+
+    form.append(actions);
+    if (!readOnly && !isNew) form.append(el('div', { class: 'form-danger' }, el('button', { class: 'btn danger', type: 'button', text: 'Delete ' + names[ins.kind], onclick: () => deleteRecord(ins.kind, rec) })));
+    root.append(el('div', { class: 'pane-head' }, el('div', {}, el('h2', { text: title }), el('div', { class: 'sub', text: lede }))),
+      el('div', { class: 'insp-body' },
+        readOnly ? el('div', { class: 'banner note', text: 'Signed in as ' + state.me.User + ' (' + state.me.Role + '). You can look at the data but not change it. Sign in with an admin account to edit.' }) : null,
+        banner, adjustNote, form));
+    if (ins.kind === 'account') accountBalanceHints();
+    state.dirty = false;
+  }
+
+  /* ================================================================ save, delete, transfer */
+  function clientCollect(fields, inputs, errEls) {
+    const payload = {};
+    let ok = true;
+    fields.forEach(function (f) {
+      const raw = inputs[f.key].value.trim();
+      const fail = (msg) => { ok = false; errEls[f.key].textContent = msg; errEls[f.key].hidden = false; inputs[f.key].classList.add('invalid'); };
+      errEls[f.key].hidden = true; inputs[f.key].classList.remove('invalid');
+      if (f.readonly) return;
+      if (f.required && raw === '') { fail('Enter a value for ' + f.label.toLowerCase() + '.'); return; }
+      if (f.kind === 'money') {
+        if (raw === '') { payload[f.key] = ''; return; }
+        const c = parseMoney(raw);
+        if (c === null) { fail('Enter an amount such as 1250.00.'); return; }
+        payload[f.key] = c;
+      } else if (f.kind === 'date') payload[f.key] = isoToYmd(raw);
+      else payload[f.key] = raw;
+    });
+    return ok ? payload : null;
+  }
+  function showServerErrors(res, errEls, inputs, banner) {
+    const list = (res.data && res.data.Errors) || [];
+    let general = [];
+    list.forEach(function (e) {
+      if (errEls[e.Field]) { errEls[e.Field].textContent = e.Field + ' ' + e.Message + '.'; errEls[e.Field].hidden = false; inputs[e.Field].classList.add('invalid'); }
+      else general.push(e.Field + ' ' + e.Message);
+    });
+    if (res.status === 403) general.push('Your account is not allowed to change data. Sign in with an admin account.');
+    else if (!list.length) general.push((res.data && res.data.RespMsg) || (res.status === 0 ? 'Cannot reach the server.' : 'The server answered ' + res.status + '.'));
+    banner.hidden = general.length === 0;
+    banner.textContent = general.join(' ');
+    if (list.length) { const firstBad = $('#inspector .invalid'); if (firstBad) firstBad.focus(); }
+  }
+  async function saveRecord(ins, rec, fields, inputs, errEls, banner, actions) {
+    banner.hidden = true;
+    let payload = clientCollect(fields, inputs, errEls);
+    if (!payload) { const firstBad = $('#inspector .invalid'); if (firstBad) firstBad.focus(); return; }
+    const isNew = ins.id === null;
+    let method, path;
+    if (ins.kind === 'customer') {
+      if (isNew) { Object.keys(payload).forEach((k) => { if (payload[k] === '') delete payload[k]; }); method = 'POST'; path = '/api/v1/customers'; }
+      else { delete payload.CustId; method = 'PUT'; path = '/api/v1/customers/' + encodeURIComponent(ins.id); }
+    } else if (ins.kind === 'account') {
+      if (isNew) { if (payload.AcctNum === '') delete payload.AcctNum; method = 'POST'; path = '/api/v1/accounts'; }
+      else { delete payload.AcctNum; method = 'PUT'; path = '/api/v1/accounts/' + encodeURIComponent(ins.id); }
+    } else {
+      if (isNew) { method = 'POST'; path = '/api/v1/accounts/' + encodeURIComponent(state.selAcct) + '/transactions'; }
+      else { method = 'PUT'; path = '/api/v1/transactions/' + encodeURIComponent(ins.id); }
+    }
+    const submit = actions.querySelector('button[type=submit]');
+    submit.disabled = true;
+    const res = await api(method, path, payload);
+    submit.disabled = false;
+    if (!res.ok) { showServerErrors(res, errEls, inputs, banner); return; }
+    state.dirty = false;
+    const d = res.data;
+    const label = { customer: 'Customer', account: 'Account', txn: 'Transaction' }[ins.kind];
+    toast(label + (isNew ? ' created' : ' saved') + (d.AdjustmentCents ? '. An adjustment of ' + fmtMoney(Math.abs(d.AdjustmentCents)) + ' was recorded.' : ''));
+    if (ins.kind === 'customer') state.selCust = d.Customer.CustId;
+    if (ins.kind === 'account') { state.selCust = d.Account.CustId; state.selAcct = d.Account.AcctNum; }
+    const next = ins.kind === 'txn' ? { kind: 'txn', id: d.Transaction.TxnId } : ins.kind === 'account' ? { kind: 'account', id: d.Account.AcctNum } : { kind: 'customer', id: d.Customer.CustId };
+    await loadCore({ inspector: next, selTxn: ins.kind === 'txn' ? d.Transaction.TxnId : null });
+  }
+  async function deleteRecord(kind, rec) {
+    let path, ok, label;
+    if (kind === 'customer') {
+      const n = acctsOf(rec.CustId).length;
+      ok = await confirmDialog({ title: 'Delete ' + fullName(rec) + '?', danger: true, confirmLabel: n ? 'Delete customer and accounts' : 'Delete customer',
+        paragraphs: n ? [fullName(rec) + ' still has ' + n + (n === 1 ? ' account' : ' accounts') + '. Deleting the customer also deletes the ' + (n === 1 ? 'account' : 'accounts') + ' and every transaction on ' + (n === 1 ? 'it' : 'them') + '. This cannot be undone.'] : ['This removes the customer from the core. This cannot be undone.'] });
+      path = '/api/v1/customers/' + encodeURIComponent(rec.CustId) + (n ? '?cascade=true' : ''); label = 'Customer';
+    } else if (kind === 'account') {
+      const bal = rec.CurrBalCents;
+      ok = await confirmDialog({ title: 'Delete account ' + last4(rec.AcctNum) + '?', danger: true, confirmLabel: 'Delete account',
+        paragraphs: [(bal !== 0 ? 'The account holds ' + fmtMoney(bal) + '. ' : '') + 'Deleting it removes the account and all of its transactions. This cannot be undone.'] });
+      path = '/api/v1/accounts/' + encodeURIComponent(rec.AcctNum) + (bal !== 0 ? '?force=true' : ''); label = 'Account';
+    } else {
+      const d = signedCents(rec);
+      ok = await confirmDialog({ title: 'Delete this transaction?', danger: true, confirmLabel: 'Delete transaction',
+        paragraphs: [rec.Descr + ' on ' + fmtDate(rec.PostDate) + '. Deleting it changes the account balance by ' + (d > 0 ? '\u2212' : '+') + fmtMoney(Math.abs(d)) + '.'] });
+      path = '/api/v1/transactions/' + encodeURIComponent(rec.TxnId); label = 'Transaction';
+    }
+    if (!ok) return;
+    const res = await api('DELETE', path);
+    if (!res.ok) { toast((res.data && res.data.RespMsg) || 'The delete failed.', 'error'); return; }
+    state.dirty = false;
+    toast(label + ' deleted');
+    if (kind === 'customer') state.selCust = null;
+    if (kind === 'account') state.selAcct = null;
+    await loadCore(kind === 'txn' ? { inspector: { kind: 'account', id: state.selAcct } } : {});
+  }
+  async function transferDialog() {
+    const from = acctByNum(state.selAcct);
+    if (!from) return;
+    const others = state.accounts.filter((a) => a.AcctNum !== from.AcctNum && a.Status === 'A');
+    await openDialog(function (body, actions, close) {
+      const banner = el('div', { class: 'banner error', role: 'alert', hidden: true });
+      const to = el('select', { id: 'tf-to' }, others.map((a) => el('option', { value: a.AcctNum, text: last4(a.AcctNum) + ' ' + (ACCT_TYPE[a.AcctType] || a.AcctType) + ', ' + fullName(custById(a.CustId)) })));
+      const amt = el('input', { type: 'text', id: 'tf-amt', inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off' });
+      const memo = el('input', { type: 'text', id: 'tf-memo', maxlength: '30', autocomplete: 'off' });
+      const go = el('button', { class: 'btn primary', type: 'button', text: 'Transfer money' });
+      go.addEventListener('click', async function () {
+        const cents = parseMoney(amt.value);
+        if (cents === null || cents <= 0) { banner.textContent = 'Enter an amount greater than zero, such as 250.00.'; banner.hidden = false; return; }
+        if (!others.length) { banner.textContent = 'There is no other active account to transfer to.'; banner.hidden = false; return; }
+        go.disabled = true;
+        const res = await api('POST', '/api/v1/transfers', { FromAcct: from.AcctNum, ToAcct: to.value, AmtCents: cents, Memo: memo.value.trim() });
+        go.disabled = false;
+        if (!res.ok) { banner.textContent = (res.data && res.data.RespMsg) || 'The transfer failed.'; banner.hidden = false; return; }
+        close(res.data);
+      });
+      body.append(el('h3', { text: 'Transfer money' }), el('p', { class: 'soft', text: 'From ' + last4(from.AcctNum) + ' ' + (ACCT_TYPE[from.AcctType] || from.AcctType) + ', available ' + fmtMoney(from.AvailBalCents) + '.' }), banner,
+        el('div', { class: 'field' }, el('div', { class: 'field-head' }, el('label', { for: 'tf-to', text: 'To account' })), to),
+        el('div', { class: 'field' }, el('div', { class: 'field-head' }, el('label', { for: 'tf-amt', text: 'Amount' })), amt),
+        el('div', { class: 'field' }, el('div', { class: 'field-head' }, el('label', { for: 'tf-memo', text: 'Memo (optional)' })), memo));
+      actions.append(el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => close(null) }), go);
+      setTimeout(() => amt.focus(), 0);
+    }).then(async function (result) {
+      if (!result) return;
+      toast('Transfer posted. New balance ' + fmtMoney(result.FromAcctNewBalCents) + '.');
+      await loadCore({ keepInspector: true });
+    });
+  }
+  async function resetData() {
+    const ok = await confirmDialog({ title: 'Reset all data?', danger: true, confirmLabel: 'Reset demo data', paragraphs: ['This replaces every customer, account and transaction with the original demo set. Your edits will be lost.'] });
+    if (!ok) return;
+    const res = await api('POST', '/admin/reset');
+    if (!res.ok) { toast((res.data && res.data.RespMsg) || 'The reset failed.', 'error'); return; }
+    state.dirty = false; state.selCust = state.selAcct = null;
+    toast('Demo data reset');
+    await loadCore();
+  }
+
+  /* ================================================================ wiring */
+  $('#toggleKey').addEventListener('click', function () {
+    useKey = !useKey;
+    $('#pwFields').hidden = useKey; $('#keyFields').hidden = !useKey;
+    $('#toggleKey').textContent = useKey ? 'Use a user name and password instead' : 'Use an API key instead';
+    (useKey ? $('#loginKey') : $('#loginUser')).focus();
+  });
+  $('#loginForm').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = $('#loginBtn');
+    let auth;
+    if (useKey) { const k = $('#loginKey').value.trim(); if (!k) { showLogin('Enter your API key.'); return; } auth = { header: 'X-API-Key', value: k }; }
+    else { const u = $('#loginUser').value.trim(); const p = $('#loginPass').value; if (!u || !p) { showLogin('Enter your user name and password.'); return; } auth = { header: 'Authorization', value: encodeBasic(u, p) }; }
+    btn.disabled = true;
+    const r = await attemptLogin(auth, $('#remember').checked);
+    btn.disabled = false;
+    if (!r.ok) { showLogin(r.message); return; }
+    $('#loginPass').value = ''; $('#loginKey').value = '';
+    await enterApp();
+  });
+  $('#signOutBtn').addEventListener('click', async function () { if (await discardOk()) signOut(''); });
+  $('#reloadBtn').addEventListener('click', async function () { if (await discardOk()) { await loadCore({ keepInspector: false }); toast('Data reloaded'); } });
+  $('#resetBtn').addEventListener('click', resetData);
+  $('#search').addEventListener('input', function (e) { state.filter = e.target.value; renderCustomers(); });
+  $('#newCustBtn').addEventListener('click', () => startNew('customer'));
+  $('#newAcctBtn').addEventListener('click', () => startNew('account'));
+  $('#newTxnBtn').addEventListener('click', () => startNew('txn'));
+  $('#transferBtn').addEventListener('click', transferDialog);
+  window.addEventListener('beforeunload', function (e) { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  (async function init() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem('coreLedgerAuth') || 'null'); } catch (e) { saved = null; }
+    if (saved && saved.header && saved.value) {
+      const r = await attemptLogin(saved, true);
+      if (r.ok) { await enterApp(); return; }
+    }
+    showLogin('');
+  })();
+})();
+</script>
+</body>
+</html>

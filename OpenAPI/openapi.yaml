@@ -16,14 +16,23 @@ info:
     - Business outcome is in `RespCode` / `RespMsg` in the body:
       `00` OK, `12` invalid transaction, `13` invalid amount, `14` account not found,
       `15` customer not found, `51` insufficient funds, `62` account restricted,
-      `63` security violation. HTTP status mirrors it: 200 for `00`, 404 for `14`/`15`,
-      422 for other business failures, 401/403 for `63`, 400 for malformed requests.
+      `63` security violation, `16` already exists, `17` still in use. HTTP status mirrors it: 200 for `00`
+      (201 when something is created), 404 for `14`/`15`, 409 for `16`/`17`, 422 for other business failures, 401/403 for `63`, 400 for malformed requests.
 
     **Security:** every `/api/v1` operation requires credentials, either HTTP Basic or an
     `X-API-Key` header. Roles: `reader` (read operations only; SSN is masked as `***-**-1234`),
     `teller` (reads plus transfers), `admin` (everything, including `/admin/reset`).
     Missing or invalid credentials return 401 with `RespCode` `63`; a valid user without the
     required role gets 403 with `RespCode` `63`.
+
+    **Admin CRUD (REST only, not in the SOAP contract):** the `Records` operations below create, read, update and
+    delete customers, accounts and transactions. Reads need any role; creating, updating and deleting need the
+    `admin` role. The same data is visible over SOAP immediately. Rules that keep it consistent:
+    unknown fields are rejected; each account's history always reconciles (changing a balance directly records an
+    `ADJ` transaction for the difference); deleting something that others depend on needs `cascade=true` (customer)
+    or `force=true` (account with a balance). Extra RespCodes: `16` already exists, `17` still in use (both HTTP 409).
+
+    The `backend_webapp` page served at `/backend_webapp` is a browser front end for these operations.
 
     All data is fictitious. SSNs use the 9xx-xx-xxxx range, which is never issued.
   contact:
@@ -35,6 +44,7 @@ security:
   - basicAuth: []
   - apiKeyAuth: []
 tags:
+  - name: Records
   - name: Customers
   - name: Accounts
   - name: Transfers
@@ -77,6 +87,96 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+    put:
+      tags: [Records]
+      operationId: replaceCustomer
+      summary: Replace a customer (all editable fields; omitted optional fields are cleared)
+      description: Admin role. `CustId` cannot be changed.
+      parameters:
+        - $ref: '#/components/parameters/CustId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerResponse' }
+        '404':
+          description: Customer not found (RespCode 15)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+    patch:
+      tags: [Records]
+      operationId: updateCustomer
+      summary: Change some fields of a customer
+      description: Admin role. Send only what changes; `""` or `null` clears an optional field.
+      parameters:
+        - $ref: '#/components/parameters/CustId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerResponse' }
+        '404':
+          description: Customer not found (RespCode 15)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+    delete:
+      tags: [Records]
+      operationId: deleteCustomer
+      summary: Delete a customer
+      description: Admin role. Refused with 409 / RespCode 17 while the customer still has accounts, unless `cascade=true`, which also deletes the accounts and all their transactions.
+      parameters:
+        - $ref: '#/components/parameters/CustId'
+        - name: cascade
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteCustomerResponse' }
+        '404':
+          description: Customer not found (RespCode 15)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Customer still has accounts (RespCode 17); AccountCount says how many
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConflictResponse' }
 
   /api/v1/customers/{custId}/accounts:
     get:
@@ -168,6 +268,37 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
 
+    post:
+      tags: [Records]
+      operationId: postTransaction
+      summary: Post a transaction to an account
+      description: Admin role. Changes the current and available balance by the signed amount and keeps the history reconciled. Dates may not be before the account opened or in the future.
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransactionInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransactionResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+
   /api/v1/transfers:
     post:
       tags: [Transfers]
@@ -204,6 +335,321 @@ paths:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
         '400':
           description: Malformed request body
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/me:
+    get:
+      tags: [Records]
+      operationId: whoAmI
+      summary: The authenticated user, role and what that role may do
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: The caller
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MeResponse' }
+
+  /api/v1/customers:
+    get:
+      tags: [Records]
+      operationId: listCustomers
+      summary: List all customers
+      description: The `reader` role sees SSNs masked as `***-**-NNNN`.
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: All customers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerListResponse' }
+    post:
+      tags: [Records]
+      operationId: createCustomer
+      summary: Create a customer
+      description: Admin role. `CustId` is optional; when omitted the next free ID (C1004, C1005, ...) is assigned.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerResponse' }
+        '409':
+          description: A customer with that ID already exists (RespCode 16)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConflictResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+
+  /api/v1/accounts:
+    get:
+      tags: [Records]
+      operationId: listAccounts
+      summary: List accounts, optionally those of one customer
+      parameters:
+        - name: CustId
+          in: query
+          required: false
+          schema: { type: string, example: C1001 }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Accounts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountListResponse' }
+    post:
+      tags: [Records]
+      operationId: createAccount
+      summary: Open an account
+      description: Admin role. `AcctNum` is optional (next free 10-digit number). A positive opening balance is recorded as an OPENING BALANCE deposit. Status defaults to `A`, OpenDate to today, AvailBalCents to CurrBalCents.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '409':
+          description: An account with that number already exists (RespCode 16)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConflictResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+
+  /api/v1/accounts/{acctNum}:
+    get:
+      tags: [Records]
+      operationId: getAccount
+      summary: Get one account record
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [Records]
+      operationId: replaceAccount
+      summary: Replace an account (all editable fields)
+      description: Admin role. If `CurrBalCents` changes, an `ADJ` transaction for the difference is recorded and returned as `AdjustmentCents`. The account number cannot be changed.
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountUpdateResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+    patch:
+      tags: [Records]
+      operationId: updateAccount
+      summary: Change some fields of an account
+      description: Admin role. When only `CurrBalCents` is sent, the available balance moves by the same amount.
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountUpdateResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+    delete:
+      tags: [Records]
+      operationId: deleteAccount
+      summary: Delete an account and its transactions
+      description: Admin role. Refused with 409 / RespCode 17 while the balance is not zero, unless `force=true`.
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+        - name: force
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteAccountResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: Account still holds a balance (RespCode 17); CurrBalCents says how much
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConflictResponse' }
+
+  /api/v1/transactions/{txnId}:
+    get:
+      tags: [Records]
+      operationId: getTransaction
+      summary: Get one transaction (with its account number)
+      parameters:
+        - $ref: '#/components/parameters/TxnId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: The transaction
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransactionResponse' }
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+    put:
+      tags: [Records]
+      operationId: replaceTransaction
+      summary: Replace a transaction (all editable fields)
+      description: Admin role. The account balance moves by the difference between the old and new signed amount. A transaction cannot be moved to another account. `AcctNum`, `TxnId` and `RunBalCents` may be sent back unchanged (the running balance is recomputed).
+      parameters:
+        - $ref: '#/components/parameters/TxnId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransactionInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransactionResponse' }
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+    patch:
+      tags: [Records]
+      operationId: updateTransaction
+      summary: Change some fields of a transaction
+      description: Admin role. See PUT for the effect on the balance.
+      parameters:
+        - $ref: '#/components/parameters/TxnId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransactionInput' }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransactionResponse' }
+        '404':
+          description: Transaction not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Validation failed (RespCode 12); Errors lists every problem by field
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationErrorResponse' }
+    delete:
+      tags: [Records]
+      operationId: deleteTransaction
+      summary: Delete a transaction
+      description: Admin role. Reverses its effect on the account balance. Deleting one side of a transfer does not touch the other side.
+      parameters:
+        - $ref: '#/components/parameters/TxnId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeleteTransactionResponse' }
+        '404':
+          description: Transaction not found
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -257,6 +703,12 @@ components:
           example: { RespCode: '63', RespMsg: Not authorized for this operation }
 
   parameters:
+    TxnId:
+      name: txnId
+      in: path
+      required: true
+      description: Transaction ID such as T0000010
+      schema: { type: string, example: T0000010 }
     CustId:
       name: custId
       in: path
@@ -274,7 +726,7 @@ components:
     RespCode:
       type: string
       description: Legacy response code
-      enum: ['00', '12', '13', '14', '15', '51', '62', '63']
+      enum: ['00', '12', '13', '14', '15', '16', '17', '51', '62', '63']
 
     ErrorResponse:
       type: object
@@ -316,7 +768,7 @@ components:
       properties:
         TxnId: { type: string, example: T0000042 }
         PostDate: { type: string, description: YYYYMMDD, example: '20261205' }
-        TxnType: { type: string, enum: [DEP, WDL, XFR, FEE, POS, ACH], description: Legacy transaction type code }
+        TxnType: { type: string, enum: [DEP, WDL, XFR, FEE, POS, ACH, ADJ], description: Legacy transaction type code (ADJ = recorded when an admin changes a balance directly) }
         DrCrInd: { type: string, enum: [D, C], description: 'D=debit (money out), C=credit (money in)' }
         AmtCents: { type: integer, format: int64, minimum: 0, description: Unsigned amount in cents, example: 4599 }
         Descr: { type: string, example: 'GROCERY MART #214' }
@@ -385,3 +837,184 @@ components:
         PostDate: { type: string, description: YYYYMMDD, example: '20261209' }
         FromAcctNewBalCents: { type: integer, format: int64 }
         ToAcctNewBalCents: { type: integer, format: int64 }
+
+    ConflictResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      description: A 409 from the admin CRUD operations. RespCode 16 = already exists, 17 = still in use.
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        AccountCount: { type: integer, description: 'RespCode 17 on a customer: how many accounts it still has' }
+        CurrBalCents: { type: integer, format: int64, description: 'RespCode 17 on an account: the balance that would be lost' }
+
+    ValidationErrorResponse:
+      type: object
+      required: [RespCode, RespMsg, Errors]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Errors:
+          type: array
+          items:
+            type: object
+            required: [Field, Message]
+            properties:
+              Field: { type: string, example: SSN }
+              Message: { type: string, example: must look like 123-45-6789 }
+
+    CustomerInput:
+      type: object
+      description: Editable customer fields. Required for POST and PUT - FirstName, LastName, SSN, DOB. Unknown fields are rejected.
+      properties:
+        CustId: { type: string, description: 'POST only: leave out to assign the next free ID', example: C1004 }
+        FirstName: { type: string, maxLength: 40, example: Lena }
+        LastName: { type: string, maxLength: 40, example: Okafor }
+        SSN: { type: string, pattern: '^\d{3}-\d{2}-\d{4}$', example: 903-11-2222 }
+        DOB: { type: string, description: 'YYYYMMDD, a real past date', example: '19880214' }
+        Email: { type: string, maxLength: 80, example: lena@example.com }
+        Phone: { type: string, maxLength: 20, example: 555-0104 }
+        AddrLine1: { type: string, maxLength: 80, example: 7 Mill Rd }
+        City: { type: string, maxLength: 40, example: Racine }
+        State: { type: string, pattern: '^[A-Z]{2}$', example: WI }
+        Zip: { type: string, pattern: '^\d{5}(-\d{4})?$', example: '53403' }
+
+    AccountInput:
+      type: object
+      description: Editable account fields. Required for PUT - CustId, AcctType, Status, CurrBalCents, AvailBalCents, OpenDate. POST needs only CustId and AcctType.
+      properties:
+        AcctNum: { type: string, description: 'POST only: 10 digits, leave out to assign the next free number', example: '1000345680' }
+        CustId: { type: string, example: C1004 }
+        AcctType: { type: string, enum: [CHK, SAV] }
+        Status: { type: string, enum: [A, C, F] }
+        CurrBalCents: { type: integer, format: int64, example: 50000 }
+        AvailBalCents: { type: integer, format: int64, example: 50000 }
+        OpenDate: { type: string, description: 'YYYYMMDD, not in the future', example: '20261209' }
+
+    TransactionInput:
+      type: object
+      description: Editable transaction fields. Required for POST (except PostDate, default today) and PUT. The direction is DrCrInd; AmtCents is always positive.
+      properties:
+        PostDate: { type: string, description: 'YYYYMMDD, not before the account opened, not in the future', example: '20261209' }
+        TxnType: { type: string, enum: [DEP, WDL, XFR, FEE, POS, ACH, ADJ] }
+        DrCrInd: { type: string, enum: [D, C] }
+        AmtCents: { type: integer, format: int64, minimum: 1, example: 2550 }
+        Descr: { type: string, maxLength: 40, example: BOOKSTORE }
+
+    TransactionDetail:
+      allOf:
+        - $ref: '#/components/schemas/TransactionRecord'
+        - type: object
+          required: [AcctNum]
+          properties:
+            AcctNum: { type: string, example: '1000123456' }
+
+    MeResponse:
+      type: object
+      required: [RespCode, RespMsg, User, Role, CanRead, CanTransfer, CanAdminister]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        User: { type: string, example: demo_admin }
+        Role: { type: string, enum: [reader, teller, admin] }
+        Method: { type: string, example: basic }
+        CanRead: { type: boolean }
+        CanTransfer: { type: boolean }
+        CanAdminister: { type: boolean }
+
+    CustomerListResponse:
+      type: object
+      required: [RespCode, RespMsg, Count, Customers]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Count: { type: integer }
+        Customers:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerRecord' }
+
+    CustomerResponse:
+      type: object
+      required: [RespCode, RespMsg, Customer]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Customer: { $ref: '#/components/schemas/CustomerRecord' }
+
+    DeleteCustomerResponse:
+      type: object
+      required: [RespCode, RespMsg, CustId, DeletedAccounts, DeletedTransactions]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        CustId: { type: string }
+        DeletedAccounts: { type: integer }
+        DeletedTransactions: { type: integer }
+
+    AccountListResponse:
+      type: object
+      required: [RespCode, RespMsg, Count, Accounts]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Count: { type: integer }
+        Accounts:
+          type: array
+          items: { $ref: '#/components/schemas/AccountRecord' }
+
+    AccountRecord:
+      type: object
+      required: [AcctNum, CustId, AcctType, Status, CurrBalCents, AvailBalCents, OpenDate]
+      properties:
+        AcctNum: { type: string }
+        CustId: { type: string }
+        AcctType: { type: string, enum: [CHK, SAV] }
+        Status: { type: string, enum: [A, C, F] }
+        CurrBalCents: { type: integer, format: int64 }
+        AvailBalCents: { type: integer, format: int64 }
+        OpenDate: { type: string }
+
+    AccountResponse:
+      type: object
+      required: [RespCode, RespMsg, Account]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Account: { $ref: '#/components/schemas/AccountRecord' }
+
+    AccountUpdateResponse:
+      type: object
+      required: [RespCode, RespMsg, Account, AdjustmentCents]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Account: { $ref: '#/components/schemas/AccountRecord' }
+        AdjustmentCents: { type: integer, format: int64, description: 'Signed balance change recorded as an ADJ transaction; 0 when the balance did not change' }
+
+    DeleteAccountResponse:
+      type: object
+      required: [RespCode, RespMsg, AcctNum, DeletedTransactions]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        AcctNum: { type: string }
+        DeletedTransactions: { type: integer }
+
+    TransactionResponse:
+      type: object
+      required: [RespCode, RespMsg, Transaction]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Transaction: { $ref: '#/components/schemas/TransactionDetail' }
+        Account: { $ref: '#/components/schemas/AccountRecord' }
+
+    DeleteTransactionResponse:
+      type: object
+      required: [RespCode, RespMsg, TxnId, AcctNum, Account]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        TxnId: { type: string }
+        AcctNum: { type: string }
+        Account: { $ref: '#/components/schemas/AccountRecord' }

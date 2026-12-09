@@ -38,6 +38,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadConfig, defaultConfig, describeConfig, usage } = require('./config');
+const { makeCrud, matchRoute } = require('./crud');
 
 const NS = 'http://legacybank.example.com/core/v1';
 const SOAPENV = 'http://schemas.xmlsoap.org/soap/envelope/';
@@ -469,8 +470,15 @@ const OPERATIONS = {
   GetTransactionHistory: opGetTransactionHistory,
   TransferFunds: opTransferFunds,
 };
+// Admin CRUD (REST only). The rules live in crud.js; routing and authorization stay here.
+const CRUD = makeCrud({
+  getState: () => STATE,
+  resp: (code, msg, extra) => resp(code, msg, extra),
+  today: () => today(),
+  permissionsFor: (role) => ROLE_PERMS[role] || [],
+});
 const LIST_ITEM_NAME = { Accounts: 'Account', Transactions: 'Transaction' };
-const httpStatusFor = (body) => ({ '00': 200, '14': 404, '15': 404 }[body.RespCode] || 422);
+const httpStatusFor = (body) => ({ '00': 200, '14': 404, '15': 404, '16': 409, '17': 409 }[body.RespCode] || 422);
 
 // ===========================================================================
 // SOAP helpers
@@ -662,16 +670,17 @@ async function handle(req, res) {
 
   // ---- public / contract endpoints
   if (req.method === 'GET' && p === '/health') return sendJson(res, 200, { status: 'UP' });
+  if (req.method === 'GET' && p === '/backend_webapp') return serveWebapp(res);
 
   const SOAP_PATHS = ['/soap/CoreBankingService', '/soap12/CoreBankingService'];
   if (req.method === 'GET' && p === '/') {
     const b = baseUrl(req);
-    return sendJson(res, 200, {
+    return sendJson(res, 200, Object.assign({
       service: 'Legacy Core Banking mock',
       soap11: b + '/soap/CoreBankingService', soap11Wsdl: b + '/soap/CoreBankingService?wsdl',
       soap12: b + '/soap12/CoreBankingService', soap12Wsdl: b + '/soap12/CoreBankingService?wsdl',
       rest: b + '/api/v1', openapi: b + '/openapi.yaml', health: b + '/health',
-    });
+    }, CONFIG.webapp ? { webapp: b + '/backend_webapp' } : {}));
   }
   const isContract = (req.method === 'GET') && (p === '/openapi.yaml' || SOAP_PATHS.includes(p));
   if (isContract) {
@@ -776,6 +785,25 @@ async function handle(req, res) {
       return sendJson(res, httpStatusFor(body), body);
     }
 
+    // admin CRUD, /api/v1/me and the list endpoints (see crud.js); legacy GET reads fall through to the code below
+    const crudMatch = parts[0] === 'api' && parts[1] === 'v1' ? matchRoute(req.method, parts.slice(2)) : null;
+    if (crudMatch && crudMatch.route) {
+      const r = crudMatch.route;
+      authorize(who, r.perm);
+      let data;
+      if (r.body) {
+        const raw = await readBody(req, res);
+        if (raw === null) return undefined;
+        try { data = JSON.parse(raw || '{}'); } catch (e) { return sendJson(res, 400, resp('12', 'Malformed JSON request body')); }
+      }
+      const out = CRUD[r.fn](crudMatch.params, data, q, who);
+      if (out.audit) console.log('AUDIT ' + out.audit + ' by ' + cleanForLog(who.user) + ' via ' + who.method);
+      return sendJson(res, out.status, out.body);
+    }
+    if (crudMatch && crudMatch.allow && !crudMatch.allow.includes(req.method)) {
+      return sendJson(res, 405, resp('12', 'Method not allowed'), { Allow: crudMatch.allow.join(', ') });
+    }
+
     if (req.method !== 'GET') return sendJson(res, 405, resp('12', 'Method not allowed'), { Allow: 'GET' });
     authorize(who, 'read');
     let body;
@@ -789,6 +817,21 @@ async function handle(req, res) {
     if (e instanceof AuthError) return sendAuthError(res, req, e, false);
     throw e;
   }
+}
+
+function serveWebapp(res) {
+  if (!CONFIG.webapp) return sendJson(res, 404, resp('12', ENDPOINT_HINT));
+  let html;
+  try { html = fs.readFileSync(path.join(HERE, 'backend_webapp.html'), 'utf8'); } catch (e) {
+    return sendJson(res, 404, resp('12', 'backend_webapp.html is not installed next to server.js'));
+  }
+  const nonce = crypto.randomBytes(16).toString('base64');
+  html = html.split('__CSP_NONCE__').join(nonce);
+  return send(res, 200, 'text/html; charset=utf-8', html, {
+    'Content-Security-Policy': "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+  });
 }
 
 function requestListener(req, res) {
@@ -836,6 +879,7 @@ function banner(loaded) {
     '  SOAP 1.2 : ' + root + '/soap12/CoreBankingService   (WSDL: ?wsdl)',
     '  REST     : ' + root + '/api/v1/...                (spec: /openapi.yaml)',
   ];
+  if (cfg.webapp) lines.push('  Web app  : ' + root + '/backend_webapp        (view and edit the data; sign in as an admin for full CRUD)');
   if (cfg.publicUrl) lines.push('  Public URL (CORE_PUBLIC_URL) is used for the addresses in the WSDL and GET /');
   if (!cfg.auth) {
     lines.push('  AUTH : DISABLED (CORE_AUTH=false / --no-auth). Anyone who can reach this port has admin access.');
