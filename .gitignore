@@ -1,0 +1,10 @@
+# local configuration and secrets: keep .env.example, never commit the real .env
+.env
+.env.local
+# generated self-signed certificate and key (CORE_TLS)
+server-cert.pem
+server-key.pem
+*.pem
+# dependencies and OS noise
+node_modules/
+.DS_Store

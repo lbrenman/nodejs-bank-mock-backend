@@ -1,0 +1,387 @@
+openapi: 3.0.3
+info:
+  title: Legacy Core Banking API (MOCK) - REST/JSON mirror
+  version: 1.0.0
+  description: |
+    REST/JSON mirror of the legacy SOAP core banking service. Every operation here maps 1:1 to a
+    SOAP operation in `legacy-core.wsdl`, and returns the same fields with the same names, so an
+    iPaaS transformation built against one works against the other.
+
+    **Legacy-style conventions (intentional):**
+    - Amounts are integer **cents** (`CurrBalCents`, `AmtCents`)
+    - Dates are `YYYYMMDD` strings
+    - Status codes: `A` Active, `C` Closed, `F` Frozen
+    - Account types: `CHK`, `SAV`
+    - Transactions carry a `DrCrInd` (`D`/`C`) and an *unsigned* amount
+    - Business outcome is in `RespCode` / `RespMsg` in the body:
+      `00` OK, `12` invalid transaction, `13` invalid amount, `14` account not found,
+      `15` customer not found, `51` insufficient funds, `62` account restricted,
+      `63` security violation. HTTP status mirrors it: 200 for `00`, 404 for `14`/`15`,
+      422 for other business failures, 401/403 for `63`, 400 for malformed requests.
+
+    **Security:** every `/api/v1` operation requires credentials, either HTTP Basic or an
+    `X-API-Key` header. Roles: `reader` (read operations only; SSN is masked as `***-**-1234`),
+    `teller` (reads plus transfers), `admin` (everything, including `/admin/reset`).
+    Missing or invalid credentials return 401 with `RespCode` `63`; a valid user without the
+    required role gets 403 with `RespCode` `63`.
+
+    All data is fictitious. SSNs use the 9xx-xx-xxxx range, which is never issued.
+  contact:
+    name: Demo team
+servers:
+  - url: http://localhost:8080
+    description: Local mock server
+security:
+  - basicAuth: []
+  - apiKeyAuth: []
+tags:
+  - name: Customers
+  - name: Accounts
+  - name: Transfers
+  - name: Admin
+
+paths:
+  /api/v1/customers/{custId}:
+    get:
+      tags: [Customers]
+      operationId: getCustomer
+      summary: Get a customer record (contains PII)
+      description: SOAP equivalent - `GetCustomer`. Users with role `reader` receive a masked SSN.
+      parameters:
+        - $ref: '#/components/parameters/CustId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Customer found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GetCustomerResponse' }
+              example:
+                RespCode: '00'
+                RespMsg: Success
+                Customer:
+                  CustId: C1001
+                  FirstName: Maria
+                  LastName: Gonzalez
+                  SSN: 900-12-3456
+                  DOB: '19820614'
+                  Email: maria.gonzalez@example.com
+                  Phone: 555-0101
+                  AddrLine1: 120 Harbor View Dr
+                  City: Milwaukee
+                  State: WI
+                  Zip: '53202'
+        '404':
+          description: Customer not found (RespCode 15)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/customers/{custId}/accounts:
+    get:
+      tags: [Customers]
+      operationId: listCustomerAccounts
+      summary: List a customer's accounts
+      description: SOAP equivalent - `ListCustomerAccounts`.
+      parameters:
+        - $ref: '#/components/parameters/CustId'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Accounts returned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListCustomerAccountsResponse' }
+        '404':
+          description: Customer not found (RespCode 15)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/accounts/{acctNum}/balance:
+    get:
+      tags: [Accounts]
+      operationId: getAccountBalance
+      summary: Get current and available balance
+      description: SOAP equivalent - `GetAccountBalance`.
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Balance returned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GetAccountBalanceResponse' }
+              example:
+                RespCode: '00'
+                RespMsg: Success
+                AcctNum: '1000123456'
+                AcctType: CHK
+                Status: A
+                CurrBalCents: 254312
+                AvailBalCents: 249312
+                AsOfDate: '20261209'
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/accounts/{acctNum}/transactions:
+    get:
+      tags: [Accounts]
+      operationId: getTransactionHistory
+      summary: Get posted transactions, newest first
+      description: SOAP equivalent - `GetTransactionHistory`.
+      parameters:
+        - $ref: '#/components/parameters/AcctNum'
+        - name: FromDate
+          in: query
+          required: false
+          description: Inclusive start date, YYYYMMDD
+          schema: { type: string, pattern: '^\d{8}$', example: '20261101' }
+        - name: ToDate
+          in: query
+          required: false
+          description: Inclusive end date, YYYYMMDD
+          schema: { type: string, pattern: '^\d{8}$', example: '20261209' }
+        - name: MaxRows
+          in: query
+          required: false
+          description: Maximum rows to return (default 10, max 100)
+          schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Transactions returned
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GetTransactionHistoryResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /api/v1/transfers:
+    post:
+      tags: [Transfers]
+      operationId: transferFunds
+      summary: Transfer funds between two accounts
+      description: SOAP equivalent - `TransferFunds`. Posts immediately and mutates in-memory balances. Requires role `teller` or `admin`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferFundsRequest' }
+            example:
+              FromAcct: '1000123456'
+              ToAcct: '1000123457'
+              AmtCents: 15000
+              Memo: Move to savings
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Transfer posted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferFundsResponse' }
+        '404':
+          description: Account not found (RespCode 14)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '422':
+          description: Business rule failure (RespCode 12, 13, 51 or 62)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '400':
+          description: Malformed request body
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
+  /admin/reset:
+    post:
+      tags: [Admin]
+      operationId: resetData
+      summary: Reset all mock data to its seeded state
+      description: Not part of the SOAP contract. Use between demo runs. Requires role `admin`.
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Data reset
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: reset }
+
+components:
+  securitySchemes:
+    basicAuth:
+      type: http
+      scheme: basic
+      description: HTTP Basic with a service account (fusion_svc = teller, readonly_svc = reader, demo_admin = admin).
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key issued to fusion_svc (teller) or readonly_svc (reader).
+
+  responses:
+    Unauthorized:
+      description: Missing or invalid credentials (RespCode 63)
+      headers:
+        WWW-Authenticate:
+          description: Basic challenge
+          schema: { type: string, example: 'Basic realm="CoreBanking", charset="UTF-8"' }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { RespCode: '63', RespMsg: Authentication required }
+    Forbidden:
+      description: Authenticated, but the role is not allowed to perform this operation (RespCode 63)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+          example: { RespCode: '63', RespMsg: Not authorized for this operation }
+
+  parameters:
+    CustId:
+      name: custId
+      in: path
+      required: true
+      description: Customer ID (try C1001, C1002, C1003)
+      schema: { type: string, example: C1001 }
+    AcctNum:
+      name: acctNum
+      in: path
+      required: true
+      description: 10-digit account number (try 1000123456)
+      schema: { type: string, example: '1000123456' }
+
+  schemas:
+    RespCode:
+      type: string
+      description: Legacy response code
+      enum: ['00', '12', '13', '14', '15', '51', '62', '63']
+
+    ErrorResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string, example: Account not found }
+
+    CustomerRecord:
+      type: object
+      required: [CustId, FirstName, LastName, SSN, DOB]
+      properties:
+        CustId: { type: string, example: C1001 }
+        FirstName: { type: string, example: Maria }
+        LastName: { type: string, example: Gonzalez }
+        SSN: { type: string, description: 'Masked as ***-**-NNNN for role reader', example: 900-12-3456 }
+        DOB: { type: string, description: YYYYMMDD, example: '19820614' }
+        Email: { type: string, example: maria.gonzalez@example.com }
+        Phone: { type: string, example: 555-0101 }
+        AddrLine1: { type: string, example: 120 Harbor View Dr }
+        City: { type: string, example: Milwaukee }
+        State: { type: string, example: WI }
+        Zip: { type: string, example: '53202' }
+
+    AccountSummary:
+      type: object
+      required: [AcctNum, AcctType, Status, CurrBalCents, AvailBalCents, OpenDate]
+      properties:
+        AcctNum: { type: string, example: '1000123456' }
+        AcctType: { type: string, enum: [CHK, SAV] }
+        Status: { type: string, enum: [A, C, F], description: 'A=Active, C=Closed, F=Frozen' }
+        CurrBalCents: { type: integer, format: int64, example: 254312 }
+        AvailBalCents: { type: integer, format: int64, example: 249312 }
+        OpenDate: { type: string, description: YYYYMMDD, example: '20120305' }
+
+    TransactionRecord:
+      type: object
+      required: [TxnId, PostDate, TxnType, DrCrInd, AmtCents, Descr, RunBalCents]
+      properties:
+        TxnId: { type: string, example: T0000042 }
+        PostDate: { type: string, description: YYYYMMDD, example: '20261205' }
+        TxnType: { type: string, enum: [DEP, WDL, XFR, FEE, POS, ACH], description: Legacy transaction type code }
+        DrCrInd: { type: string, enum: [D, C], description: 'D=debit (money out), C=credit (money in)' }
+        AmtCents: { type: integer, format: int64, minimum: 0, description: Unsigned amount in cents, example: 4599 }
+        Descr: { type: string, example: 'GROCERY MART #214' }
+        RunBalCents: { type: integer, format: int64, description: Running balance after this transaction, example: 249713 }
+
+    GetCustomerResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        Customer: { $ref: '#/components/schemas/CustomerRecord' }
+
+    ListCustomerAccountsResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        CustId: { type: string }
+        Accounts:
+          type: array
+          items: { $ref: '#/components/schemas/AccountSummary' }
+
+    GetAccountBalanceResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        AcctNum: { type: string }
+        AcctType: { type: string, enum: [CHK, SAV] }
+        Status: { type: string, enum: [A, C, F] }
+        CurrBalCents: { type: integer, format: int64 }
+        AvailBalCents: { type: integer, format: int64 }
+        AsOfDate: { type: string, description: YYYYMMDD }
+
+    GetTransactionHistoryResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        AcctNum: { type: string }
+        RowCount: { type: integer }
+        Transactions:
+          type: array
+          items: { $ref: '#/components/schemas/TransactionRecord' }
+
+    TransferFundsRequest:
+      type: object
+      required: [FromAcct, ToAcct, AmtCents]
+      properties:
+        FromAcct: { type: string, example: '1000123456' }
+        ToAcct: { type: string, example: '1000123457' }
+        AmtCents: { type: integer, format: int64, minimum: 1, example: 15000 }
+        Memo: { type: string, example: Move to savings }
+
+    TransferFundsResponse:
+      type: object
+      required: [RespCode, RespMsg]
+      properties:
+        RespCode: { $ref: '#/components/schemas/RespCode' }
+        RespMsg: { type: string }
+        ConfirmNum: { type: string, example: CNF00000001 }
+        PostDate: { type: string, description: YYYYMMDD, example: '20261209' }
+        FromAcctNewBalCents: { type: integer, format: int64 }
+        ToAcctNewBalCents: { type: integer, format: int64 }
