@@ -162,9 +162,14 @@ td .sub { color: var(--soft); font-size: 12px; }
 .insp .idle { padding: 28px 16px; color: var(--soft); }
 
 /* ---------- activity log ---------- */
-.activity { border-top: 1px solid var(--rule-strong); background: var(--paper); }
+.activity { position: relative; border-top: 1px solid var(--rule-strong); background: var(--paper); }
 .activity summary { cursor: pointer; padding: 7px 20px; color: var(--soft); font-size: 13px; }
 .activity .log { max-height: 220px; overflow: auto; border-top: 1px solid var(--rule); font: 12px/1.5 var(--mono); }
+.activity.sized .log { height: var(--log-h); max-height: none; }
+.grip { position: absolute; left: 0; right: 0; top: -7px; height: 14px; z-index: 5; cursor: ns-resize; touch-action: none; display: flex; align-items: center; justify-content: center; }
+.grip::before { content: ""; width: 44px; height: 4px; border-radius: 2px; background: var(--rule-strong); }
+.grip:hover::before, .grip:focus-visible::before, .grip.drag::before { background: var(--teal); }
+.grip:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
 .log .call { border-bottom: 1px solid var(--rule); }
 .log .call > summary { display: flex; gap: 12px; padding: 4px 20px; color: var(--ink); }
 .log .call .m { width: 64px; font-weight: 600; }
@@ -272,6 +277,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
 
 <details class="activity" id="activity" hidden>
   <summary id="activitySummary">API activity</summary>
+  <div class="grip" id="logGrip" role="separator" aria-orientation="horizontal" tabindex="0" aria-label="Resize the activity panel" title="Drag up to make the activity panel taller. Arrow keys also work; double-click resets."></div>
   <div class="log" id="log"></div>
 </details>
 
@@ -1187,6 +1193,54 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     await loadCore({ keepInspector: true });
     toast(state.wsse ? 'Credentials now travel in a WS-Security header' : 'Credentials now travel in an HTTP Authorization header');
   });
+  /* ---- resizable activity panel: drag the bar on its top edge (or use the arrow keys); double-click resets ---- */
+  (function () {
+    const panel = $('#activity'), grip = $('#logGrip'), log = $('#log');
+    const MIN = 80, KEEP = 200; // keep at least this much of the page above the panel
+    const maxH = () => Math.max(MIN, window.innerHeight - KEEP - panel.querySelector('summary').offsetHeight - $('.topbar').offsetHeight);
+    const clamp = (h) => Math.round(Math.min(maxH(), Math.max(MIN, h)));
+    function setH(h, save) {
+      const v = clamp(h);
+      panel.style.setProperty('--log-h', v + 'px');
+      panel.classList.add('sized');
+      grip.setAttribute('aria-valuenow', String(v));
+      if (save) { try { sessionStorage.setItem('coreLedgerLogH', String(v)); } catch (e) { /* storage unavailable */ } }
+    }
+    function reset() {
+      panel.classList.remove('sized'); panel.style.removeProperty('--log-h'); grip.removeAttribute('aria-valuenow');
+      try { sessionStorage.removeItem('coreLedgerLogH'); } catch (e) { /* storage unavailable */ }
+    }
+    let startY = 0, startH = 0;
+    grip.addEventListener('pointerdown', function (e) {
+      startY = e.clientY; startH = log.offsetHeight;
+      grip.setPointerCapture(e.pointerId); grip.classList.add('drag'); e.preventDefault();
+    });
+    grip.addEventListener('pointermove', function (e) { if (grip.classList.contains('drag')) setH(startH + (startY - e.clientY), false); });
+    const end = function (e) {
+      if (!grip.classList.contains('drag')) return;
+      grip.classList.remove('drag');
+      if (grip.hasPointerCapture(e.pointerId)) grip.releasePointerCapture(e.pointerId);
+      setH(log.offsetHeight, true);
+    };
+    grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+    grip.addEventListener('dblclick', reset);
+    grip.addEventListener('keydown', function (e) {
+      const step = e.shiftKey ? 160 : 40;
+      if (e.key === 'ArrowUp') setH(log.offsetHeight + step, true);
+      else if (e.key === 'ArrowDown') setH(log.offsetHeight - step, true);
+      else if (e.key === 'Home') setH(maxH(), true);
+      else if (e.key === 'End' || e.key === 'Escape') reset();
+      else return;
+      e.preventDefault();
+    });
+    window.addEventListener('resize', function () { if (panel.classList.contains('sized')) setH(log.offsetHeight, false); });
+    panel.addEventListener('toggle', function () { // the saved size is applied when the panel is first opened, so it is measured while visible
+      if (!panel.open || panel.classList.contains('sized')) return;
+      let h = null;
+      try { h = parseInt(sessionStorage.getItem('coreLedgerLogH') || '', 10); } catch (e) { h = null; }
+      if (h) setH(h, false);
+    });
+  })();
   $('#resetBtn').addEventListener('click', resetData);
   $('#search').addEventListener('input', function (e) { state.filter = e.target.value; renderCustomers(); });
   $('#newCustBtn').addEventListener('click', () => startNew('customer'));

@@ -16,6 +16,7 @@ Groups
   mutations  create, edit, delete, transfer, adjust and reset through the UI over SOAP; each verified against the server over REST
   errors     business errors (insufficient funds, duplicate ID) show the same text over REST and SOAP
   switch     switching protocol in a session, the discard-changes guard, and the choice surviving a reload
+  resize     the activity panel can be dragged taller or shorter, by keyboard too, is clamped, resets, and is remembered
   perf       500 customers over SOAP: the page loads, and how long it takes (informational)
 
 Needs: node 16+, python3 with lxml and playwright (Chromium). Uses fixed ports 8190 (suite), 8191 (mutants), 8192 (perf); fails fast if taken.
@@ -621,6 +622,57 @@ def g_switch(core, browser, shots, **_):
     s.close()
 
 
+def g_resize(core, browser, shots, **_):
+    s = Session(browser, core)
+    s.login(ADMIN, proto='soap11', remember=True)
+    P = s.page
+    P.click('#activity summary')
+    h = lambda: P.evaluate("() => Math.round(document.getElementById('log').getBoundingClientRect().height)")
+    ws = lambda: P.evaluate("() => Math.round(document.getElementById('appView').getBoundingClientRect().height)")
+    ws0, h0 = ws(), h()
+    check('resize: the panel starts at its default size (at most 220 px)', 0 < h0 <= 220, h0)
+
+    def drag(dy):
+        b = P.locator('#logGrip').bounding_box()
+        x, y = b['x'] + b['width'] / 2, b['y'] + b['height'] / 2
+        P.mouse.move(x, y)
+        P.mouse.down()
+        P.mouse.move(x, y + dy, steps=8)
+        P.mouse.up()
+    drag(-150)
+    h1 = h()
+    check('resize: dragging the bar up 150 px makes the panel 150 px taller', abs(h1 - (h0 + 150)) <= 3, (h0, h1))
+    check('resize: ...and the page above gives way by the same amount', abs((ws0 - ws()) - (h1 - h0)) <= 3, (ws0, ws(), h0, h1))
+    drag(-3000)
+    check('resize: dragging far up stops while at least 190 px of the page stays visible', ws() >= 190 and h() > h1, (ws(), h()))
+    drag(+3000)
+    check('resize: dragging far down stops at the minimum (80 px)', abs(h() - 80) <= 2, h())
+    P.focus('#logGrip')
+    h2 = h()
+    P.keyboard.press('ArrowUp')
+    check('resize: the Up arrow key on the bar grows the panel by 40 px', abs(h() - (h2 + 40)) <= 2, (h2, h()))
+    P.keyboard.press('ArrowDown')
+    check('resize: the Down arrow key shrinks it again', abs(h() - h2) <= 2, (h2, h()))
+    P.keyboard.press('ArrowUp'); P.keyboard.press('ArrowUp')
+    saved = h()
+    P.reload()
+    s.poll("() => document.querySelectorAll('#custList button.row').length > 0")
+    P.click('#activity summary')
+    s.poll("() => document.getElementById('activity').classList.contains('sized')")
+    check('resize: the size is remembered for the tab after a reload', abs(h() - saved) <= 2, (saved, h()))
+    P.dblclick('#logGrip')
+    check('resize: double-clicking the bar resets to the default size', P.evaluate("() => !document.getElementById('activity').classList.contains('sized')") and h() <= 220, h())
+    P.reload()
+    s.poll("() => document.querySelectorAll('#custList button.row').length > 0")
+    P.click('#activity summary')
+    check('resize: a reset stays reset after a reload', h() <= 220 and P.evaluate("() => !document.getElementById('activity').classList.contains('sized')"))
+    if shots:
+        drag(-300)
+        P.screenshot(path=str(Path(shots) / 'console_activity_resized.png'))
+    check('resize: no page errors', not s.errors, s.errors)
+    s.close()
+
+
 def g_perf(browser, shots, **_):
     core = Core(PORT_PERF, customers=500)
     try:
@@ -647,6 +699,7 @@ MUTANTS = [
     ('every login looks like an admin', ("CanAdminister: admin })", "CanAdminister: true })"), ['roles']),
     ('cascade flag dropped on customer delete', ("Cascade: flag('cascade')", "Cascade: undefined"), ['mutations']),
     ('one customer missing from the account fan-out', ("const results = await pool(ids, 6,", "const results = await pool(ids.slice(1), 6,"), ['equiv']),
+    ('dragging the activity bar moves the wrong way', ("setH(startH + (startY - e.clientY), false)", "setH(startH + (e.clientY - startY), false)"), ['resize']),
     ('WS-Security header sent AND Authorization header', ("if (!creds) Object.assign(headers, authHeaders());", "Object.assign(headers, authHeaders());"), ['wsse']),
 ]
 
@@ -693,7 +746,7 @@ def run(groups, core, browser, shots, quick=False, sessions_out=None):
         g_xsd(sessions=sessions)
     if 'wsse' in groups:
         g_wsse(sessions=sessions, core=core)
-    for g, fn in [('roles', g_roles), ('authfail', g_authfail), ('mutations', g_mutations), ('errors', g_errors), ('switch', g_switch)]:
+    for g, fn in [('roles', g_roles), ('authfail', g_authfail), ('mutations', g_mutations), ('errors', g_errors), ('switch', g_switch), ('resize', g_resize)]:
         if g in groups:
             fn(core=core, browser=browser, shots=shots)
     if not sessions_out and sessions:
@@ -707,7 +760,7 @@ def main():
     ap.add_argument('--mutants', action='store_true')
     ap.add_argument('--shots', default='')
     a = ap.parse_args()
-    allg = ['schema', 'equiv', 'xsd', 'wsse', 'roles', 'authfail', 'errors', 'mutations', 'switch', 'perf']
+    allg = ['schema', 'equiv', 'xsd', 'wsse', 'roles', 'authfail', 'errors', 'mutations', 'switch', 'resize', 'perf']
     groups = [g for g in a.only.split(',') if g] or allg
     if a.shots:
         Path(a.shots).mkdir(parents=True, exist_ok=True)

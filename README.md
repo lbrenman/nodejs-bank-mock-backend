@@ -25,7 +25,7 @@ default, each account with dozens to over a hundred transactions. **Zero depende
 | `seed_test.js` | 31 automated checks (the demo data: determinism, reconciliation, no negative balances, valid records, size limits) |
 | `crud_test.js` | 172 automated checks (CRUD over REST and SOAP, roles, validation, history reconciliation, paging, the web app page) |
 | `webapp_e2e_test.py` | 85 browser checks that drive `backend_webapp` in headless Chromium. Optional: needs Playwright (see Tests) |
-| `test_console_soap.py` | 101 browser checks for the REST/SOAP toggle in `backend_webapp`, plus 9 injected-defect negative controls. Optional: needs Playwright and lxml |
+| `test_console_soap.py` | 112 browser checks for the REST/SOAP toggle and the resizable activity panel in `backend_webapp`, plus 10 injected-defect negative controls. Optional: needs Playwright and lxml |
 | `gen_console_schema.py` | Generates the SOAP schema table embedded in `backend_webapp.html` from `legacy-core.wsdl`; `--check` fails when they drift apart. Development only, not needed to run |
 | `package.json` | `npm start`, `npm test` shortcuts (no dependencies) |
 
@@ -234,7 +234,9 @@ mock: no build step, no libraries, no external requests.
   directly records an `ADJ` transaction for the difference (the form tells you before you save), so the history
   always adds up.
 - **API activity.** The panel at the bottom lists every call the page makes, with request and response bodies. It is
-  a handy way to show the REST call behind each click. Credentials are never shown in it.
+  a handy way to show the REST call behind each click. Credentials are never shown in it. Drag the bar on the panel's top
+  edge up to make it taller (it keeps at least 200 px of the page visible); the Up and Down arrow keys work on the bar
+  too (Shift for bigger steps), double-click or End resets it. The size is remembered for the browser tab.
 - **REST or SOAP.** The **Protocol** selector (on the sign-in form and in the header) makes the page talk to the same
   core over REST (JSON), SOAP 1.1 or SOAP 1.2, so you can show the legacy XML behind every click. Switching reloads
   the data and, if you have unsaved edits, asks first. `/backend_webapp?protocol=soap12` opens it in a given mode. With a
@@ -1127,8 +1129,8 @@ pip install playwright && playwright install chromium
 npm run test:e2e          # or: python3 webapp_e2e_test.py
 
 # optional: the REST/SOAP toggle (needs Playwright and lxml; ports 8190-8192)
-python3 test_console_soap.py             # 101 checks, about 80 s; --only equiv,xsd to pick groups
-python3 test_console_soap.py --mutants   # negative controls: 9 injected defects, each must be caught
+python3 test_console_soap.py             # 112 checks, about 90 s; --only equiv,xsd to pick groups
+python3 test_console_soap.py --mutants   # negative controls: 10 injected defects, each must be caught
 ```
 
 `test_console_soap.py` renders every customer, account and transaction over REST (the oracle) and over SOAP 1.1, 1.2 and
