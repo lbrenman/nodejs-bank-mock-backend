@@ -25,6 +25,8 @@ default, each account with dozens to over a hundred transactions. **Zero depende
 | `seed_test.js` | 31 automated checks (the demo data: determinism, reconciliation, no negative balances, valid records, size limits) |
 | `crud_test.js` | 172 automated checks (CRUD over REST and SOAP, roles, validation, history reconciliation, paging, the web app page) |
 | `webapp_e2e_test.py` | 85 browser checks that drive `backend_webapp` in headless Chromium. Optional: needs Playwright (see Tests) |
+| `test_console_soap.py` | 101 browser checks for the REST/SOAP toggle in `backend_webapp`, plus 9 injected-defect negative controls. Optional: needs Playwright and lxml |
+| `gen_console_schema.py` | Generates the SOAP schema table embedded in `backend_webapp.html` from `legacy-core.wsdl`; `--check` fails when they drift apart. Development only, not needed to run |
 | `package.json` | `npm start`, `npm test` shortcuts (no dependencies) |
 
 ## Run it
@@ -233,6 +235,20 @@ mock: no build step, no libraries, no external requests.
   always adds up.
 - **API activity.** The panel at the bottom lists every call the page makes, with request and response bodies. It is
   a handy way to show the REST call behind each click. Credentials are never shown in it.
+- **REST or SOAP.** The **Protocol** selector (on the sign-in form and in the header) makes the page talk to the same
+  core over REST (JSON), SOAP 1.1 or SOAP 1.2, so you can show the legacy XML behind every click. Switching reloads
+  the data and, if you have unsaved edits, asks first. `/backend_webapp?protocol=soap12` opens it in a given mode. With a
+  password login, **WS-Security** sends the credentials as a UsernameToken (plain text; digest is not offered) instead
+  of an `Authorization` header; the activity log shows the token with the password masked. SOAP has no operation for
+  three things the page needs, so in SOAP mode it works around them, visibly, in the activity log:
+  - *Who am I / what may I do:* two harmless probe calls (a delete of a transaction that does not exist, and a transfer
+    of zero) show whether the login is denied (HTTP 403) or allowed. They change nothing. A login by API key shows the
+    user as "API key" because SOAP cannot report the name.
+  - *All accounts:* there is no such operation, so the page calls `ListCustomerAccounts` once per customer (six at a
+    time). With 500 customers that is 500 calls (about 2.4 s on loopback); the log shows them as one row.
+  - *Reset demo data:* REST only, so that one call stays REST in every mode.
+  The SOAP layer is generated from the WSDL: after changing a request or response element, run
+  `python3 gen_console_schema.py --write` and then `python3 test_console_soap.py`.
 - **Sees what SOAP sees.** There is one data set. Anything changed here is immediately what `GetCustomer`,
   `GetAccountBalance` and the other SOAP operations return (and the reverse for transfers).
 
@@ -1109,7 +1125,17 @@ node smoke_test.js        # the SOAP, REST and security behaviour
 # optional: drive backend_webapp in a real headless browser (needs Playwright)
 pip install playwright && playwright install chromium
 npm run test:e2e          # or: python3 webapp_e2e_test.py
+
+# optional: the REST/SOAP toggle (needs Playwright and lxml; ports 8190-8192)
+python3 test_console_soap.py             # 101 checks, about 80 s; --only equiv,xsd to pick groups
+python3 test_console_soap.py --mutants   # negative controls: 9 injected defects, each must be caught
 ```
+
+`test_console_soap.py` renders every customer, account and transaction over REST (the oracle) and over SOAP 1.1, 1.2 and
+1.1 with WS-Security and requires identical output; validates every SOAP request the page sends against the WSDL's XSD;
+drives create, edit, delete, cascade, transfer, adjustment and reset through the page over SOAP and verifies each in the
+core; and checks roles, sign-in failures, error messages, protocol switching and that the WS-Security password never
+appears in the page.
 
 `seed_test.js` checks the generator directly: determinism, the size limits, that the hand-made accounts keep their balances
 and original transactions, that every history reconciles and never goes negative, that every customer passes the CRUD validation, and that the

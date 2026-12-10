@@ -71,6 +71,11 @@ button, input, select { font: inherit; color: inherit; }
 .dot.bad { background: var(--red); }
 .who { font-size: 13px; }
 .who b { font-weight: 600; }
+.proto { font-size: 13px; }
+.session select { width: auto; min-height: 28px; padding: 2px 8px; font-size: 13px; }
+.session .check { gap: 6px; }
+.login #loginWsseRow { margin: -4px 0 12px; }
+.login .field .help { margin-top: 4px; }
 
 /* ---------- buttons and fields ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--sheet); cursor: pointer; white-space: nowrap; }
@@ -162,7 +167,7 @@ td .sub { color: var(--soft); font-size: 12px; }
 .activity .log { max-height: 220px; overflow: auto; border-top: 1px solid var(--rule); font: 12px/1.5 var(--mono); }
 .log .call { border-bottom: 1px solid var(--rule); }
 .log .call > summary { display: flex; gap: 12px; padding: 4px 20px; color: var(--ink); }
-.log .call .m { width: 52px; font-weight: 600; }
+.log .call .m { width: 64px; font-weight: 600; }
 .log .call .p { flex: 1; overflow-wrap: anywhere; }
 .log .call .s.ok { color: var(--teal); }
 .log .call .s.err { color: var(--red); }
@@ -210,6 +215,9 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   <div class="session" id="session" hidden>
     <span class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Connected</span></span>
     <span class="who" id="who"></span>
+    <label class="proto soft" for="protoSel">Protocol</label>
+    <select id="protoSel" aria-label="Protocol"><option value="rest">REST (JSON)</option><option value="soap11">SOAP 1.1</option><option value="soap12">SOAP 1.2</option></select>
+    <label class="check" id="wsseRow" hidden><input type="checkbox" id="wsseSel"> WS-Security</label>
     <button class="btn small" id="reloadBtn" type="button">Reload</button>
     <button class="btn small" id="resetBtn" type="button">Reset demo data</button>
     <button class="btn small" id="signOutBtn" type="button">Sign out</button>
@@ -228,6 +236,10 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     <div id="keyFields" hidden>
       <div class="field"><div class="field-head"><label for="loginKey">API key</label></div><input type="password" id="loginKey" autocomplete="off" spellcheck="false"></div>
     </div>
+    <div class="field"><div class="field-head"><label for="loginProto">Protocol</label></div>
+      <select id="loginProto"><option value="rest">REST (JSON)</option><option value="soap11">SOAP 1.1 (XML)</option><option value="soap12">SOAP 1.2 (XML)</option></select>
+      <div class="help">The same legacy core over REST or SOAP. You can switch after signing in.</div></div>
+    <label class="check" id="loginWsseRow" hidden><input type="checkbox" id="loginWsse"> Send the password as a WS-Security UsernameToken (SOAP only)</label>
     <label class="check"><input type="checkbox" id="remember"> Keep me signed in for this browser tab</label>
     <div class="actions">
       <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
@@ -330,6 +342,8 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     selCust: null, selAcct: null, selTxn: null,
     inspector: null,       // { kind: 'customer'|'account'|'txn', id: string|null (null = new) }
     dirty: false, filter: '', calls: [],
+    transport: 'rest',     // 'rest' | 'soap11' | 'soap12': which protocol api() speaks
+    wsse: false,           // SOAP only: send the Basic credentials as a WS-Security UsernameToken instead of an Authorization header
   };
   const canEdit = () => !!(state.me && state.me.CanAdminister);
   const canTransfer = () => !!(state.me && state.me.CanTransfer);
@@ -341,7 +355,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     if (state.calls.length > 40) state.calls.pop();
     renderLog();
   }
-  async function api(method, path, body, opts) {
+  async function restCall(method, path, body, opts) {
     const o = opts || {};
     const started = performance.now();
     const headers = Object.assign({ Accept: 'application/json' }, authHeaders());
@@ -362,6 +376,274 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     return { ok: res.ok, status: res.status, data: data };
   }
 
+  /* ================================================================ protocols: REST or SOAP
+     The console was written against the REST API. The page below keeps every call site as it was (api(method, path, body))
+     and, when SOAP is selected, translates each call into the matching SOAP operation(s) and turns the reply back into the
+     same JSON shape. What SOAP cannot do natively is handled here and described in the README:
+       GET /me            no "who am I" operation: two harmless probe calls show what the login may do
+       GET /accounts      no "all accounts" operation: one ListCustomerAccounts call per customer
+       POST /admin/reset  REST only, so this one call stays REST in every mode */
+  /* SCHEMA-BEGIN */ // generated by gen_console_schema.py from legacy-core.wsdl, do not edit by hand
+  const SOAP_REQ = {"GetCustomer":["CustId"],"ListCustomerAccounts":["CustId"],"GetAccountBalance":["AcctNum"],"GetTransactionHistory":["AcctNum","FromDate","ToDate","MaxRows"],"TransferFunds":["FromAcct","ToAcct","AmtCents","Memo"],"GetCustomers":["MaxRows","Offset"],"CreateCustomer":["CustId","FirstName","LastName","SSN","DOB","Email","Phone","AddrLine1","City","State","Zip"],"UpdateCustomer":["CustId","FirstName","LastName","SSN","DOB","Email","Phone","AddrLine1","City","State","Zip"],"DeleteCustomer":["CustId","Cascade"],"GetAccount":["AcctNum"],"CreateAccount":["AcctNum","CustId","AcctType","Status","CurrBalCents","AvailBalCents","OpenDate"],"UpdateAccount":["AcctNum","CustId","AcctType","Status","CurrBalCents","AvailBalCents","OpenDate"],"DeleteAccount":["AcctNum","Force"],"GetTransaction":["TxnId"],"CreateTransaction":["AcctNum","PostDate","TxnType","DrCrInd","AmtCents","Descr"],"UpdateTransaction":["TxnId","PostDate","TxnType","DrCrInd","AmtCents","Descr"],"DeleteTransaction":["TxnId"]};
+  const SOAP_NUM = new Set(["AccountCount","AdjustmentCents","AmtCents","AvailBalCents","Count","CurrBalCents","DeletedAccounts","DeletedTransactions","FromAcctNewBalCents","MaxRows","Offset","RowCount","RunBalCents","ToAcctNewBalCents","TotalCount"]);
+  const SOAP_BOOL = new Set(["Cascade","Force"]);
+  const SOAP_LIST = {"Accounts":"Account","Customers":"Customer","Errors":"Error","Transactions":"Transaction"};
+  /* SCHEMA-END */
+  const PROTO_LABEL = { rest: 'REST (JSON)', soap11: 'SOAP 1.1', soap12: 'SOAP 1.2' };
+  const SOAP_VER = { soap11: '1.1', soap12: '1.2' };
+  const CORE_NS = 'http://legacybank.example.com/core/v1';
+  const WSSE_NS = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd';
+  const PW_TEXT = 'http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText';
+  const SOAP_ENV = {
+    '1.1': { uri: 'http://schemas.xmlsoap.org/soap/envelope/', pfx: 'soapenv', path: '/soap/CoreBankingService' },
+    '1.2': { uri: 'http://www.w3.org/2003/05/soap-envelope', pfx: 'env', path: '/soap12/CoreBankingService' },
+  };
+  const XML_NAME = /^[A-Za-z][A-Za-z0-9]*$/;
+  const xmlEsc = (v) => String(v).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  // The user name and password inside a Basic header (WS-Security needs them as separate values).
+  function basicCreds() {
+    const a = state.auth;
+    if (!a || a.header !== 'Authorization' || !/^Basic /i.test(a.value)) return null;
+    try {
+      const bin = atob(a.value.slice(6));
+      const s = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+      const i = s.indexOf(':');
+      return i < 0 ? null : { user: s.slice(0, i), pass: s.slice(i + 1) };
+    } catch (e) { return null; }
+  }
+
+  // Elements follow the XSD order (a SOAP request must); anything the schema does not know goes last so the server can reject it.
+  function buildEnvelope(op, fields, ver, creds, maskSecrets) {
+    const E = SOAP_ENV[ver], p = E.pfx;
+    const order = SOAP_REQ[op] || [];
+    const has = (k) => fields[k] !== undefined && fields[k] !== null;
+    const keys = order.filter(has).concat(Object.keys(fields).filter((k) => order.indexOf(k) < 0 && has(k)));
+    const L = ['<?xml version="1.0" encoding="UTF-8"?>', '<' + p + ':Envelope xmlns:' + p + '="' + E.uri + '" xmlns:tns="' + CORE_NS + '">'];
+    if (creds) {
+      L.push('  <' + p + ':Header>',
+        '    <wsse:Security xmlns:wsse="' + WSSE_NS + '" ' + p + ':mustUnderstand="1">',
+        '      <wsse:UsernameToken>',
+        '        <wsse:Username>' + xmlEsc(creds.user) + '</wsse:Username>',
+        '        <wsse:Password Type="' + PW_TEXT + '">' + (maskSecrets ? '********' : xmlEsc(creds.pass)) + '</wsse:Password>',
+        '      </wsse:UsernameToken>', '    </wsse:Security>', '  </' + p + ':Header>');
+    }
+    L.push('  <' + p + ':Body>', '    <tns:' + op + 'Request>');
+    keys.forEach(function (k) {
+      if (!XML_NAME.test(k)) throw new Error('Not a valid element name: ' + k);
+      L.push('      <tns:' + k + '>' + xmlEsc(fields[k]) + '</tns:' + k + '>');
+    });
+    L.push('    </tns:' + op + 'Request>', '  </' + p + ':Body>', '</' + p + ':Envelope>');
+    return L.join('\n');
+  }
+
+  async function soapPost(op, fields) {
+    const ver = SOAP_VER[state.transport];
+    const action = CORE_NS + '/' + op;
+    const creds = state.wsse ? basicCreds() : null;
+    const headers = ver === '1.1'
+      ? { 'Content-Type': 'text/xml; charset=utf-8', SOAPAction: '"' + action + '"' }
+      : { 'Content-Type': 'application/soap+xml; charset=utf-8; action="' + action + '"' };
+    if (!creds) Object.assign(headers, authHeaders()); // a WS-Security login sends no Authorization header
+    const xml = buildEnvelope(op, fields, ver, creds, false);
+    const shown = creds ? buildEnvelope(op, fields, ver, creds, true) : xml;
+    const started = performance.now();
+    let res = null, text = '', networkError = null;
+    try {
+      res = await fetch(SOAP_ENV[ver].path, { method: 'POST', headers: headers, body: xml, cache: 'no-store', credentials: 'omit' });
+      text = await res.text();
+    } catch (e) { networkError = e; }
+    return { op: op, ver: ver, shown: shown, text: text, http: networkError ? 0 : res.status, ms: Math.round(performance.now() - started), networkError: networkError };
+  }
+
+  const elKids = (n) => Array.prototype.filter.call(n.childNodes, (c) => c.nodeType === 1);
+  const elNamed = (n, name) => (n ? elKids(n).find((c) => c.localName === name) : undefined);
+  const elText = (n) => (n ? n.textContent : '');
+  function decodeEl(n) {
+    const name = n.localName, ch = elKids(n);
+    if (SOAP_LIST[name]) return ch.map(decodeEl); // a list is always an array: none, one or many items
+    if (!ch.length) {
+      const t = n.textContent;
+      if (SOAP_NUM.has(name) && /^\s*-?\d+\s*$/.test(t)) return Number(t);
+      if (SOAP_BOOL.has(name)) return t.trim() === 'true';
+      return t;
+    }
+    const o = {};
+    ch.forEach(function (c) { o[c.localName] = decodeEl(c); });
+    return o;
+  }
+  function parseReply(raw) {
+    if (raw.networkError) return { kind: 'network' };
+    let doc;
+    try { doc = new DOMParser().parseFromString(raw.text, 'application/xml'); } catch (e) { return { kind: 'bad' }; }
+    if (!doc.documentElement || doc.getElementsByTagName('parsererror').length) return { kind: 'bad' };
+    const root = doc.documentElement;
+    const body = root.localName === 'Envelope' ? elNamed(root, 'Body') : null;
+    const first = body ? elKids(body)[0] : null;
+    if (!first) return { kind: 'bad' };
+    if (first.localName === 'Fault') {
+      const code = raw.ver === '1.1' ? elText(elNamed(first, 'faultcode')) : elText(elNamed(elNamed(elNamed(first, 'Code'), 'Subcode'), 'Value')) || elText(elNamed(elNamed(first, 'Code'), 'Value'));
+      const text = raw.ver === '1.1' ? elText(elNamed(first, 'faultstring')) : elText(elNamed(elNamed(first, 'Reason'), 'Text'));
+      return { kind: 'fault', code: code.trim(), text: text.trim() };
+    }
+    return { kind: 'ok', data: decodeEl(first) };
+  }
+
+  function prettyXml(text) {
+    let doc;
+    try { doc = new DOMParser().parseFromString(text, 'application/xml'); } catch (e) { return text; }
+    if (!doc.documentElement || doc.getElementsByTagName('parsererror').length) return text;
+    const out = [];
+    (function walk(n, depth) {
+      const pad = '  '.repeat(depth);
+      const attrs = Array.prototype.map.call(n.attributes, (a) => ' ' + a.name + '="' + a.value + '"').join('');
+      const ch = elKids(n);
+      if (!ch.length) { out.push(pad + '<' + n.nodeName + attrs + (n.textContent ? '>' + xmlEsc(n.textContent) + '</' + n.nodeName + '>' : '/>')); return; }
+      out.push(pad + '<' + n.nodeName + attrs + '>');
+      ch.forEach((c) => walk(c, depth + 1));
+      out.push(pad + '</' + n.nodeName + '>');
+    })(doc.documentElement, 0);
+    return out.join('\n');
+  }
+  function logSoap(raw, out, label, ms) {
+    logCall({ time: new Date(), method: 'SOAP ' + raw.ver, path: label || raw.op, status: raw.http, respCode: out.respCode, ms: ms === undefined ? raw.ms : ms,
+      req: raw.shown, res: raw.networkError ? String(raw.networkError) : prettyXml(raw.text).slice(0, 6000) });
+  }
+
+  // One SOAP call, answered in the same shape as a REST call: { ok, status, data }.
+  // ok means RespCode 00; the SOAP business outcome rides in data.RespCode with HTTP 200, as in the legacy core.
+  async function soapCall(op, fields, o) {
+    const raw = await soapPost(op, fields);
+    const r = parseReply(raw);
+    let out;
+    if (r.kind === 'network') out = { ok: false, status: 0, data: null, networkError: raw.networkError };
+    else if (r.kind === 'fault') out = { ok: false, status: /FailedAuthentication/.test(r.code) ? 401 : raw.http, data: { RespMsg: r.text }, fault: r.code }; // WS-Security failures arrive as HTTP 500 (SOAP 1.1) or 400 (1.2); the page treats them as "not signed in"
+    else if (r.kind === 'ok') out = { ok: r.data.RespCode === '00', status: raw.http, data: r.data, respCode: r.data.RespCode };
+    else out = { ok: false, status: raw.http, data: { RespMsg: 'The server answered ' + raw.http + ' with something that is not a SOAP message.' } };
+    out.raw = raw;
+    if (!(o && o.log === false)) logSoap(raw, out, o && o.label);
+    return out;
+  }
+
+  async function pool(items, size, fn) {
+    const out = new Array(items.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(size, items.length) }, async function () {
+      while (next < items.length) { const k = next++; out[k] = await fn(items[k], k); }
+    }));
+    return out;
+  }
+  const soapOk = (data) => ({ ok: true, status: 200, respCode: '00', data: Object.assign({ RespCode: '00', RespMsg: 'Success' }, data) });
+
+  async function soapAllCustomers() {
+    const all = [];
+    let total = null;
+    for (let page = 0; page < 200; page++) { // MaxRows is capped at 500 by the core
+      const r = await soapCall('GetCustomers', { MaxRows: 500, Offset: all.length });
+      if (!r.ok) return r;
+      const items = r.data.Customers || [];
+      all.push.apply(all, items);
+      total = r.data.TotalCount;
+      if (!items.length || all.length >= total) break;
+    }
+    return soapOk({ Count: all.length, TotalCount: total === null ? all.length : total, Customers: all });
+  }
+  // SOAP has no operation that lists every account, so ask once per customer (six at a time) and merge.
+  async function soapAllAccounts(o) {
+    let ids = o && o.custIds;
+    if (!ids) { const c = await soapAllCustomers(); if (!c.ok) return c; ids = c.data.Customers.map((x) => x.CustId); }
+    const started = performance.now();
+    const results = await pool(ids, 6, (id) => soapCall('ListCustomerAccounts', { CustId: id }, { log: false }));
+    const bad = results.find((r) => !r.ok);
+    const shown = bad || results[0];
+    if (shown) logSoap(shown.raw, shown, 'ListCustomerAccounts \u00d7 ' + ids.length + (bad ? ' (stopped at the first error)' : ', one call per customer (first one shown)'), Math.round(performance.now() - started));
+    if (bad) return bad;
+    const rows = [];
+    results.forEach((r, i) => (r.data.Accounts || []).forEach((a) => rows.push(Object.assign({ AcctNum: a.AcctNum, CustId: ids[i] }, a))));
+    rows.sort((x, y) => (x.AcctNum < y.AcctNum ? -1 : x.AcctNum > y.AcctNum ? 1 : 0));
+    return soapOk({ Count: rows.length, Accounts: rows });
+  }
+  // SOAP has no "who am I". The core checks the role before it runs an operation, so a call that is denied answers HTTP 403 and
+  // one that is allowed answers with a RespCode. The two probes below are allowed-or-denied checks that cannot change anything:
+  // a delete of a transaction that does not exist, and a transfer of zero.
+  async function soapMe() {
+    const first = await soapCall('GetCustomers', { MaxRows: 1 }, { label: 'GetCustomers, sign-in check' });
+    if (!first.ok) return first;
+    const verdict = (r) => (r.status === 403 ? false : r.respCode ? true : null);
+    const adminProbe = await soapCall('DeleteTransaction', { TxnId: 'PERMISSION-CHECK' }, { label: 'DeleteTransaction, permission check (RespCode 14 means allowed)' });
+    const admin = verdict(adminProbe);
+    if (admin === null) return adminProbe;
+    let teller = admin;
+    if (!admin) {
+      const tellerProbe = await soapCall('TransferFunds', { FromAcct: '0', ToAcct: '0', AmtCents: 0 }, { label: 'TransferFunds, permission check (RespCode 13 means allowed)' });
+      teller = verdict(tellerProbe);
+      if (teller === null) return tellerProbe;
+    }
+    const creds = basicCreds();
+    return soapOk({ User: creds ? creds.user : 'API key', Role: admin ? 'admin' : teller ? 'teller' : 'reader', Method: 'SOAP permission check', CanRead: true, CanTransfer: teller, CanAdminister: admin });
+  }
+
+  async function soapApi(method, path, body, o) {
+    const q = path.indexOf('?');
+    const segs = (q < 0 ? path : path.slice(0, q)).split('/').filter(Boolean).map(decodeURIComponent);
+    const query = new URLSearchParams(q < 0 ? '' : path.slice(q + 1));
+    if (segs[0] === 'admin' && segs[1] === 'reset' && method === 'POST') return restCall(method, path, body, o); // REST only
+    const c = segs[2], id = segs[3], sub = segs[4], n = segs.length - 2;
+    const flag = (k) => (query.get(k) === 'true' ? 'true' : undefined);
+    const withId = (key, extra) => Object.assign({ [key]: id }, extra || body);
+    if (segs[0] === 'api' && segs[1] === 'v1') {
+      if (c === 'me' && n === 1 && method === 'GET') return soapMe();
+      if (c === 'customers') {
+        if (n === 1 && method === 'GET') return soapAllCustomers();
+        if (n === 1 && method === 'POST') return soapCall('CreateCustomer', body || {});
+        if (n === 2 && method === 'PUT') return soapCall('UpdateCustomer', withId('CustId'));
+        if (n === 2 && method === 'DELETE') return soapCall('DeleteCustomer', { CustId: id, Cascade: flag('cascade') });
+      } else if (c === 'accounts') {
+        if (n === 1 && method === 'GET') return soapAllAccounts(o);
+        if (n === 1 && method === 'POST') return soapCall('CreateAccount', body || {});
+        if (n === 2 && method === 'PUT') return soapCall('UpdateAccount', withId('AcctNum'));
+        if (n === 2 && method === 'DELETE') return soapCall('DeleteAccount', { AcctNum: id, Force: flag('force') });
+        if (n === 3 && sub === 'transactions' && method === 'GET') {
+          const f = { AcctNum: id };
+          ['FromDate', 'ToDate', 'MaxRows'].forEach(function (k) { if (query.get(k) !== null) f[k] = query.get(k); });
+          return soapCall('GetTransactionHistory', f);
+        }
+        if (n === 3 && sub === 'transactions' && method === 'POST') return soapCall('CreateTransaction', withId('AcctNum'));
+      } else if (c === 'transactions') {
+        if (n === 2 && method === 'PUT') return soapCall('UpdateTransaction', withId('TxnId'));
+        if (n === 2 && method === 'DELETE') return soapCall('DeleteTransaction', { TxnId: id });
+      } else if (c === 'transfers' && n === 1 && method === 'POST') return soapCall('TransferFunds', body || {});
+    }
+    return { ok: false, status: 0, data: { RespMsg: 'This page has no SOAP version of ' + method + ' ' + path + '.' } };
+  }
+
+  async function api(method, path, body, opts) {
+    const o = opts || {};
+    if (state.transport === 'rest') return restCall(method, path, body, o);
+    const res = await soapApi(method, path, body, o);
+    if (res.status === 401 && !o.keepSession) signOut('The server did not accept your sign-in. Please sign in again.');
+    return res;
+  }
+
+  /* ---- protocol choice: login form, header selector, remembered for this browser tab ---- */
+  function loadProto() {
+    let saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem('coreLedgerProto') || 'null'); } catch (e) { saved = null; }
+    const asked = new URLSearchParams(location.search).get('protocol'); // e.g. /backend_webapp?protocol=soap12
+    const t = PROTO_LABEL[asked] ? asked : saved && PROTO_LABEL[saved.t] ? saved.t : 'rest';
+    state.transport = t;
+    state.wsse = t !== 'rest' && !!(saved && saved.w);
+  }
+  function syncProtoUi() {
+    const soap = state.transport !== 'rest';
+    $('#loginProto').value = state.transport; $('#protoSel').value = state.transport;
+    $('#loginWsse').checked = state.wsse; $('#wsseSel').checked = state.wsse;
+    $('#loginWsseRow').hidden = !(soap && !useKey);
+    $('#wsseRow').hidden = !(soap && state.auth && state.auth.header === 'Authorization');
+    try { sessionStorage.setItem('coreLedgerProto', JSON.stringify({ t: state.transport, w: state.wsse })); } catch (e) { /* storage unavailable */ }
+  }
+  function setProto(t) { state.transport = t; if (t === 'rest') state.wsse = false; syncProtoUi(); }
+
   /* ================================================================ sign in and out */
   function encodeBasic(user, pass) {
     const bytes = new TextEncoder().encode(user + ':' + pass);
@@ -375,6 +657,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     box.hidden = !message;
     box.textContent = message || '';
     $('#loginPass').value = ''; $('#loginKey').value = '';
+    syncProtoUi();
     (useKey ? $('#loginKey') : ($('#loginUser').value ? $('#loginPass') : $('#loginUser'))).focus();
   }
   function signOut(message) {
@@ -397,6 +680,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     $('#loginView').hidden = true; $('#appView').hidden = false; $('#session').hidden = false; $('#activity').hidden = false;
     $('#who').replaceChildren(el('b', { text: state.me.User }), ' (' + state.me.Role + ')');
     $('#resetBtn').hidden = !canEdit();
+    syncProtoUi();
     await loadCore();
   }
 
@@ -404,7 +688,12 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   function setStatus(ok, text) { $('#dot').className = 'dot' + (ok ? '' : ' bad'); $('#statusText').textContent = text; }
   async function loadCore(opts) {
     const o = opts || {};
-    const [c, a] = await Promise.all([api('GET', '/api/v1/customers'), api('GET', '/api/v1/accounts')]);
+    let c, a;
+    if (state.transport === 'rest') [c, a] = await Promise.all([api('GET', '/api/v1/customers'), api('GET', '/api/v1/accounts')]);
+    else { // SOAP has no "all accounts" call: the accounts are fetched per customer, so the customers come first
+      c = await api('GET', '/api/v1/customers');
+      a = c.ok ? await api('GET', '/api/v1/accounts', undefined, { custIds: c.data.Customers.map((x) => x.CustId) }) : c;
+    }
     if (!c.ok || !a.ok) { if (c.status !== 401 && a.status !== 401) setStatus(false, 'Could not load data'); return false; }
     state.customers = c.data.Customers.slice().sort((x, y) => natural(x.CustId, y.CustId));
     state.accounts = a.data.Accounts;
@@ -542,7 +831,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     box.append(el('div', { class: 'tools' }, el('button', { class: 'btn small', type: 'button', text: 'Clear the log', onclick: () => { state.calls = []; renderLog(); } })));
     state.calls.forEach(function (c) {
       box.append(el('details', { class: 'call' },
-        el('summary', {}, el('span', { class: 'm', text: c.method }), el('span', { class: 'p', text: c.path }), el('span', { class: 's ' + (c.status >= 200 && c.status < 300 ? 'ok' : 'err'), text: c.status || 'no reply' }), el('span', { class: 'soft', text: c.ms + ' ms' })),
+        el('summary', {}, el('span', { class: 'm', text: c.method }), el('span', { class: 'p', text: c.path }), el('span', { class: 's ' + (c.status >= 200 && c.status < 300 && (!c.respCode || c.respCode === '00') ? 'ok' : 'err'), text: (c.status || 'no reply') + (c.respCode ? ' \u00b7 RespCode ' + c.respCode : '') }), el('span', { class: 'soft', text: c.ms + ' ms' })),
         c.req ? el('pre', { text: 'Request\n' + c.req }) : null, el('pre', { text: 'Response\n' + c.res })));
     });
   }
@@ -864,6 +1153,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   /* ================================================================ wiring */
   $('#toggleKey').addEventListener('click', function () {
     useKey = !useKey;
+    syncProtoUi();
     $('#pwFields').hidden = useKey; $('#keyFields').hidden = !useKey;
     $('#toggleKey').textContent = useKey ? 'Use a user name and password instead' : 'Use an API key instead';
     (useKey ? $('#loginKey') : $('#loginUser')).focus();
@@ -883,6 +1173,20 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   });
   $('#signOutBtn').addEventListener('click', async function () { if (await discardOk()) signOut(''); });
   $('#reloadBtn').addEventListener('click', async function () { if (await discardOk()) { await loadCore({ keepInspector: false }); toast('Data reloaded'); } });
+  $('#loginProto').addEventListener('change', (e) => setProto(e.target.value));
+  $('#loginWsse').addEventListener('change', (e) => { state.wsse = e.target.checked; syncProtoUi(); });
+  $('#protoSel').addEventListener('change', async function (e) {
+    const prev = state.transport;
+    if (!(await discardOk())) { e.target.value = prev; return; }
+    setProto(e.target.value);
+    await loadCore({ keepInspector: false });
+    toast('Now talking to the core over ' + PROTO_LABEL[state.transport]);
+  });
+  $('#wsseSel').addEventListener('change', async function (e) {
+    state.wsse = e.target.checked; syncProtoUi();
+    await loadCore({ keepInspector: true });
+    toast(state.wsse ? 'Credentials now travel in a WS-Security header' : 'Credentials now travel in an HTTP Authorization header');
+  });
   $('#resetBtn').addEventListener('click', resetData);
   $('#search').addEventListener('input', function (e) { state.filter = e.target.value; renderCustomers(); });
   $('#newCustBtn').addEventListener('click', () => startNew('customer'));
@@ -892,6 +1196,8 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   window.addEventListener('beforeunload', function (e) { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
 
   (async function init() {
+    loadProto();
+    syncProtoUi();
     let saved = null;
     try { saved = JSON.parse(sessionStorage.getItem('coreLedgerAuth') || 'null'); } catch (e) { saved = null; }
     if (saved && saved.header && saved.value) {
