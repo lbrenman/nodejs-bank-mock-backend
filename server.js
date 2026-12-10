@@ -39,6 +39,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadConfig, defaultConfig, describeConfig, usage } = require('./config');
 const { makeCrud, matchRoute } = require('./crud');
+const { buildSeed } = require('./seed');
 
 const NS = 'http://legacybank.example.com/core/v1';
 const SOAPENV = 'http://schemas.xmlsoap.org/soap/envelope/';
@@ -203,85 +204,8 @@ const child = (el, local, uri) => (el ? el.children.find((c) => c.local === loca
 // ===========================================================================
 // Seed data (all fictitious; SSNs are in the never-issued 9xx range)
 // ===========================================================================
-function seed() {
-  const customers = {
-    C1001: { CustId: 'C1001', FirstName: 'Maria', LastName: 'Gonzalez', SSN: '900-12-3456', DOB: '19820614',
-      Email: 'maria.gonzalez@example.com', Phone: '555-0101', AddrLine1: '120 Harbor View Dr', City: 'Milwaukee', State: 'WI', Zip: '53202' },
-    C1002: { CustId: 'C1002', FirstName: 'James', LastName: 'Whitfield', SSN: '901-45-6789', DOB: '19750302',
-      Email: 'james.whitfield@example.com', Phone: '555-0102', AddrLine1: '48 Lakeshore Ave', City: 'Madison', State: 'WI', Zip: '53703' },
-    C1003: { CustId: 'C1003', FirstName: 'Priya', LastName: 'Raman', SSN: '902-78-1234', DOB: '19910927',
-      Email: 'priya.raman@example.com', Phone: '555-0103', AddrLine1: '900 Market St, Apt 5B', City: 'Chicago', State: 'IL', Zip: '60607' },
-  };
-  // [AcctNum, CustId, type, status, current, available, open date]
-  const acctRows = [
-    ['1000123456', 'C1001', 'CHK', 'A', 254312, 249312, '20120305'],
-    ['1000123457', 'C1001', 'SAV', 'A', 1250000, 1250000, '20120305'],
-    ['1000234567', 'C1002', 'CHK', 'A', 87654, 87654, '20180719'],
-    ['1000234568', 'C1002', 'SAV', 'A', 540025, 540025, '20180719'],
-    ['1000345678', 'C1003', 'CHK', 'A', 1523399, 1500000, '20200114'],
-    ['1000345679', 'C1003', 'SAV', 'F', 25000, 0, '20200114'], // frozen: demos RespCode 62
-  ];
-  const accounts = {};
-  for (const r of acctRows) {
-    accounts[r[0]] = { AcctNum: r[0], CustId: r[1], AcctType: r[2], Status: r[3], CurrBalCents: r[4], AvailBalCents: r[5], OpenDate: r[6] };
-  }
-  // Transaction templates, oldest -> newest: [date, type, D/C, cents, description]
-  const templates = {
-    1000123456: [
-      ['20261102', 'ACH', 'C', 312500, 'PAYROLL ACME CORP'],
-      ['20261103', 'POS', 'D', 8421, 'GROCERY MART #214'],
-      ['20261105', 'ACH', 'D', 125000, 'MORTGAGE HARBOR LENDING'],
-      ['20261107', 'POS', 'D', 4599, 'COFFEE & CO'],
-      ['20261112', 'FEE', 'D', 1200, 'MONTHLY SERVICE FEE'],
-      ['20261116', 'POS', 'D', 6350, 'FUEL STOP 88'],
-      ['20261119', 'XFR', 'D', 20000, 'TRANSFER TO SAVINGS'],
-      ['20261126', 'ACH', 'D', 8999, 'STREAMFLIX SUBSCRIPTION'],
-      ['20261202', 'ACH', 'C', 312500, 'PAYROLL ACME CORP'],
-      ['20261205', 'POS', 'D', 15075, 'ELECTRONICS PLAZA'],
-    ],
-    1000123457: [
-      ['20261101', 'DEP', 'C', 50000, 'BRANCH DEPOSIT'],
-      ['20261119', 'XFR', 'C', 20000, 'TRANSFER FROM CHECKING'],
-      ['20261130', 'DEP', 'C', 1523, 'INTEREST PAYMENT'],
-    ],
-    1000234567: [
-      ['20261103', 'ACH', 'C', 180000, 'PAYROLL NORTHSTAR LLC'],
-      ['20261104', 'ACH', 'D', 95000, 'RENT LAKESHORE PROPERTIES'],
-      ['20261109', 'POS', 'D', 3299, 'PHARMACY EXPRESS'],
-      ['20261114', 'POS', 'D', 7810, 'HARDWARE DEPOT'],
-      ['20261120', 'WDL', 'D', 20000, 'ATM WITHDRAWAL'],
-      ['20261203', 'ACH', 'C', 180000, 'PAYROLL NORTHSTAR LLC'],
-    ],
-    1000234568: [
-      ['20261015', 'DEP', 'C', 100000, 'BRANCH DEPOSIT'],
-      ['20261130', 'DEP', 'C', 1025, 'INTEREST PAYMENT'],
-    ],
-    1000345678: [
-      ['20261101', 'ACH', 'C', 450000, 'PAYROLL GLOBEX INC'],
-      ['20261106', 'POS', 'D', 21999, 'AIRLINE TICKETS'],
-      ['20261110', 'POS', 'D', 5875, 'RESTAURANT CASA LUNA'],
-      ['20261118', 'ACH', 'D', 140000, 'RENT SOUTH LOOP APTS'],
-      ['20261121', 'POS', 'D', 9640, 'ONLINE MARKETPLACE'],
-      ['20261201', 'ACH', 'C', 450000, 'PAYROLL GLOBEX INC'],
-      ['20261207', 'POS', 'D', 12500, 'CONCERT TICKETS'],
-    ],
-    1000345679: [['20261001', 'DEP', 'C', 25000, 'BRANCH DEPOSIT']],
-  };
-  const txns = {};
-  for (const a of Object.keys(accounts)) txns[a] = [];
-  let counter = 0;
-  for (const acct of Object.keys(templates)) {
-    const rows = templates[acct];
-    const net = rows.reduce((s, r) => s + (r[2] === 'C' ? r[3] : -r[3]), 0);
-    let run = accounts[acct].CurrBalCents - net; // opening balance so history ends at the current balance
-    for (const [date, type, dc, amt, descr] of rows) {
-      counter++;
-      run += dc === 'C' ? amt : -amt;
-      txns[acct].push({ TxnId: 'T' + String(counter).padStart(7, '0'), PostDate: date, TxnType: type, DrCrInd: dc, AmtCents: amt, Descr: descr, RunBalCents: run });
-    }
-  }
-  return { customers, accounts, txns, txnCounter: counter, confirmCounter: 0 };
-}
+// The demo data lives in seed.js; its size comes from CORE_SEED_CUSTOMERS.
+function seed() { return buildSeed({ customers: CONFIG.seedCustomers }); }
 
 let STATE = seed();
 
@@ -477,7 +401,36 @@ const CRUD = makeCrud({
   today: () => today(),
   permissionsFor: (role) => ROLE_PERMS[role] || [],
 });
-const LIST_ITEM_NAME = { Accounts: 'Account', Transactions: 'Transaction' };
+// SOAP versions of the admin operations. They apply exactly the same rules as the REST API (see crud.js); as for every
+// other SOAP operation, business outcomes travel in RespCode / RespMsg with HTTP 200. Update operations are partial:
+// only the elements that are sent change, and an empty element clears an optional field.
+const asFlag = (v) => (/^(true|1|yes)$/i.test(String(v === undefined || v === null ? '' : v).trim()) ? 'true' : 'false');
+const without = (o, k) => { const c = Object.assign({}, o); delete c[k]; return c; };
+const SOAP_CRUD = {
+  GetCustomers: ['read', (p, w) => CRUD.listCustomers({}, null, { MaxRows: p.MaxRows, Offset: p.Offset }, w)],
+  CreateCustomer: ['admin', (p, w) => CRUD.createCustomer({}, p, {}, w)],
+  UpdateCustomer: ['admin', (p, w) => CRUD.patchCustomer({ id: p.CustId }, p, {}, w)],
+  DeleteCustomer: ['admin', (p, w) => CRUD.deleteCustomer({ id: p.CustId }, null, { cascade: asFlag(p.Cascade) }, w)],
+  GetAccount: ['read', (p, w) => CRUD.getAccount({ id: p.AcctNum }, null, {}, w)],
+  CreateAccount: ['admin', (p, w) => CRUD.createAccount({}, p, {}, w)],
+  UpdateAccount: ['admin', (p, w) => CRUD.patchAccount({ id: p.AcctNum }, p, {}, w)],
+  DeleteAccount: ['admin', (p, w) => CRUD.deleteAccount({ id: p.AcctNum }, null, { force: asFlag(p.Force) }, w)],
+  GetTransaction: ['read', (p, w) => CRUD.getTxn({ id: p.TxnId }, null, {}, w)],
+  CreateTransaction: ['admin', (p, w) => CRUD.createTxn({ id: p.AcctNum }, without(p, 'AcctNum'), {}, w)],
+  UpdateTransaction: ['admin', (p, w) => CRUD.patchTxn({ id: p.TxnId }, p, {}, w)],
+  DeleteTransaction: ['admin', (p, w) => CRUD.deleteTxn({ id: p.TxnId }, null, {}, w)],
+};
+Object.keys(SOAP_CRUD).forEach((name) => {
+  const perm = SOAP_CRUD[name][0];
+  const fn = SOAP_CRUD[name][1];
+  OP_PERM[name] = perm;
+  OPERATIONS[name] = (params, who) => {
+    const out = fn(params, who);
+    if (out.audit) console.log('AUDIT ' + out.audit + ' by ' + cleanForLog(who.user) + ' via ' + who.method + ' (SOAP)');
+    return out.body;
+  };
+});
+const LIST_ITEM_NAME = { Accounts: 'Account', Transactions: 'Transaction', Customers: 'Customer', Errors: 'Error' };
 const httpStatusFor = (body) => ({ '00': 200, '14': 404, '15': 404, '16': 409, '17': 409 }[body.RespCode] || 422);
 
 // ===========================================================================
@@ -908,6 +861,7 @@ if (require.main === module) {
   }
   if (loaded.showConfig) { console.log(describeConfig(loaded)); process.exit(0); }
   applyConfig(loaded.config);
+  STATE = seed(); // rebuild with the configured size
   const server = createServer(loaded.config);
   server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? 'Port ' + loaded.config.port + ' is already in use. Set PORT (or pass a different port number).'

@@ -98,6 +98,10 @@ bad({ CORE_WSSE_CLOCK_SKEW_SECONDS: '0' }, 'CORE_WSSE_CLOCK_SKEW_SECONDS', 'skew
 bad({ CORE_WSSE_CLOCK_SKEW_SECONDS: '99999' }, 'CORE_WSSE_CLOCK_SKEW_SECONDS', 'skew above a day rejected');
 bad({ CORE_MAX_BODY_BYTES: '10' }, 'CORE_MAX_BODY_BYTES', 'tiny body limit rejected');
 bad({ CORE_READONLY_USER: 'fusion_svc' }, 'must be unique', 'duplicate user names rejected');
+bad({ CORE_SEED_CUSTOMERS: '2' }, 'CORE_SEED_CUSTOMERS', 'seed size below 3 rejected');
+bad({ CORE_SEED_CUSTOMERS: '501' }, 'CORE_SEED_CUSTOMERS', 'seed size above 500 rejected');
+bad({ CORE_SEED_CUSTOMERS: 'many' }, 'CORE_SEED_CUSTOMERS', 'non-numeric seed size rejected');
+check('seed size: default 30, configurable', noFile().config.seedCustomers === 30 && noFile({ env: { CORE_SEED_CUSTOMERS: '120' } }).config.seedCustomers === 120);
 bad({ CORE_READONLY_APIKEY: 'fusion-demo-key-7f3a9c1e' }, 'must be unique', 'duplicate API keys rejected');
 L = noFile({ env: { CORE_AUTH: 'nope', PORT: '0', CORE_FUSION_USER: 'a b' } });
 check('validation: all problems are reported together, not one at a time', L.errors.length === 3, L.errors);
@@ -251,6 +255,18 @@ async function integration() {
     check('integration: CORE_PUBLIC_URL also applies to the SOAP 1.2 and plain WSDL', x.text.includes('location="https://core.example.com/soap12/CoreBankingService"'));
     x = await request(8134, 'GET', '/');
     check('integration: CORE_PUBLIC_URL also applies to GET /', JSON.parse(x.text).soap12 === 'https://core.example.com/soap12/CoreBankingService');
+
+    // --- the size of the demo data set
+    const adm = { Authorization: basic('demo_admin', 'Admin-Demo-2026') };
+    const count = async (port) => JSON.parse((await request(port, 'GET', '/api/v1/customers', { headers: adm })).text).Count;
+    const SD = await start(8139, [], { CORE_SEED_CUSTOMERS: '7' }); servers.push(SD);
+    check('integration: CORE_SEED_CUSTOMERS=7 gives 7 customers', (await count(8139)) === 7);
+    await request(8139, 'POST', '/admin/reset', { headers: adm });
+    check('integration: a reset keeps the configured size', (await count(8139)) === 7);
+    const SD2 = await start(8140, [], {}); servers.push(SD2);
+    check('integration: with nothing set the data set has 30 customers', (await count(8140)) === 30);
+    const SD3 = await start(8130, [], { CORE_ENV_FILE: writeEnv('seed.env', 'CORE_SEED_CUSTOMERS=12\n') }); servers.push(SD3);
+    check('integration: the size can come from the .env file', (await count(8130)) === 12);
 
     // --- limits and tolerances
     const E = await start(8135, [], { CORE_MAX_BODY_BYTES: '2048', CORE_WSSE_CLOCK_SKEW_SECONDS: '5' }); servers.push(E);

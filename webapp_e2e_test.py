@@ -30,7 +30,7 @@ if _probe.connect_ex(("127.0.0.1", PORT)) == 0:
     print("Port %d is already in use by another process; refusing to test against an unknown server." % PORT); sys.exit(2)
 _probe.close()
 srv = subprocess.Popen(["node", os.path.join(HERE, "server.js"), str(PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                       env={**__import__("os").environ, "CORE_ENV_FILE": "none"})
+                       env={**os.environ, "CORE_ENV_FILE": "none", "CORE_SEED_CUSTOMERS": os.environ.get("E2E_SEED_CUSTOMERS", "3")})   # the main flow needs the small, predictable set
 import threading, atexit
 _srv_out = []
 threading.Thread(target=lambda: [_srv_out.append(l) for l in iter(srv.stdout.readline, b"")], daemon=True).start()
@@ -104,10 +104,10 @@ with sync_playwright() as p:
     check("three seeded customers are listed, count shown", pg.locator("#custList .row").count() == 3 and "3 customers" in pg.inner_text("#custCount"))
     check("first customer is selected, with highlighter state", pg.locator("#custList .row[aria-current=true]").count() == 1 and "Maria Gonzalez" in pg.inner_text("#custList .row[aria-current=true]"))
     check("accounts of the selected customer are shown with money formatting", pg.locator("#acctBody tbody tr").count() == 2 and "$2,543.12" in pg.inner_text("#acctBody") and "Checking" in pg.inner_text("#acctBody"))
-    check("transactions of the first account load, newest first, debits in minus form", pg.locator("#txnBody tbody tr").count() == 10 and "\u2212$150.75" in pg.inner_text("#txnBody"))
+    check("a long history loads as the latest 100 rows, newest first, debits in minus form", pg.locator("#txnBody tbody tr").count() == 100 and "latest 100" in pg.inner_text("#txnSub") and "\u2212$150.75" in pg.inner_text("#txnBody") and "Dec 5, 2026" in pg.inner_text("#txnBody tbody tr:first-child"))
     check("inspector shows the customer with legacy storage hints", pg.input_value("#f-FirstName") == "Maria" and pg.input_value("#f-SSN") == "900-12-3456" and "stored as 19820614" in pg.inner_text("#inspector"))
     check("customer ID is read-only on an existing record, and is not labelled optional", pg.get_attribute("#f-CustId", "readonly") is not None and "optional" not in pg.inner_text("label[for=f-CustId]"))
-    check("negative figures use the true minus sign everywhere (no hyphen-minus)", "\u2212$431.13" in pg.inner_text("#txnBody") and "-$" not in pg.inner_text("#txnBody"))
+    check("debits use the true minus sign (no hyphen-minus) and no balance goes negative", "\u2212$" in pg.inner_text("#txnBody") and "-$" not in pg.inner_text("#txnBody") and pg.locator("#txnBody td.num.debit:nth-child(4)").count() == 0)
     check("Delete sits in its own separated row below Save and Revert", pg.locator("#inspector .form-danger button:has-text('Delete customer')").count() == 1 and pg.locator("#inspector .form-actions button:has-text('Delete')").count() == 0)
     shot(pg, "02-app-desktop-light")
 
@@ -328,6 +328,44 @@ with sync_playwright() as p:
     pg.click("#acctBody tbody tr:first-child"); pg.wait_for_selector("#txnBody tbody tr")
     shot(pg, "10-app-dark")
     ctx.close()
+
+
+    # ---------------- the default data set: 30 customers, long histories
+    import socket
+    s2 = socket.socket(); s2.settimeout(0.3)
+    if s2.connect_ex(("127.0.0.1", PORT + 1)) == 0:
+        print("Port %d is in use; skipping the default-data session" % (PORT + 1)); skip_default = True
+    else:
+        skip_default = False
+    s2.close()
+    if not skip_default:
+        srv2 = subprocess.Popen(["node", os.path.join(HERE, "server.js"), str(PORT + 1)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**os.environ, "CORE_ENV_FILE": "none", "CORE_SEED_CUSTOMERS": "30"})
+        try:
+            time.sleep(1.2)
+            ctx, pg = new_page(viewport={"width": 1440, "height": 900})
+            t0 = time.time()
+            pg.goto(f"http://localhost:{PORT + 1}/backend_webapp"); login(pg, ADMIN); pg.wait_for_selector("#custList .row")
+            check("default data: 30 customers load quickly", pg.locator("#custList .row").count() == 30 and "30 customers" in pg.inner_text("#custCount") and time.time() - t0 < 5, time.time() - t0)
+            check("default data: the customer list scrolls inside its pane and the page does not scroll sideways", pg.evaluate("() => { const l = document.querySelector('#custList'); return l.scrollHeight > l.clientHeight && document.documentElement.scrollWidth <= window.innerWidth + 1; }"))
+            pg.fill("#search", "C1020")
+            check("default data: search narrows 30 customers to one", pg.locator("#custList .row").count() == 1 and "1 shown" in pg.inner_text("#custCount"))
+            pg.fill("#search", "")
+            pg.click("#custList .row:has-text('C1012')"); wait_text(pg, "#acctTitle", "Accounts of")
+            check("default data: a generated customer shows its accounts with balances", pg.locator("#acctBody tbody tr").count() >= 1 and "$" in pg.inner_text("#acctBody"))
+            pg.click("#acctBody tbody tr:first-child"); pg.wait_for_selector("#txnBody tbody tr")
+            n = pg.locator("#txnBody tbody tr").count()
+            check("default data: the account's history is long (dozens of rows), newest first", n >= 20, n)
+            check("default data: no figure is negative in the history shown", "-$" not in pg.inner_text("#txnBody") and pg.locator("#txnBody td.num.debit:nth-child(4)").count() == 0)
+            shot(pg, "12-default-data")
+            for sel in ("#custList .row:nth-child(5)", "#custList .row:nth-child(9)", "#custList .row:nth-child(21)"):
+                pg.click(sel); pg.wait_for_selector("#acctBody tbody tr, #acctBody .empty")
+            check("default data: moving through several generated customers works without errors", pg.is_visible("#inspector h2"))
+            pg.click("#newCustBtn"); pg.fill("#f-FirstName", "Zed"); pg.fill("#f-LastName", "Last"); pg.fill("#f-SSN", "905-00-0001"); pg.fill("#f-DOB", "1990-01-01")
+            pg.click("#inspector button[type=submit]"); wait_toast(pg, "Customer created")
+            check("default data: a created customer gets the next free ID (C1031) and the list grows to 31", "C1031" in pg.inner_text("#inspector") and "31 customers" in pg.inner_text("#custCount"))
+            ctx.close()
+        finally:
+            srv2.terminate()
 
     browser.close()
 srv.terminate()

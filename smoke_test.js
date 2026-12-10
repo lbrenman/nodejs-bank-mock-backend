@@ -198,7 +198,7 @@ async function main() {
     check('REST txns: 3 rows, newest first', J(r).RowCount === 3 && J(r).Transactions[0].PostDate >= J(r).Transactions[1].PostDate);
     check('newest running balance equals current balance', J(r).Transactions[0].RunBalCents === 254312);
     r = await jget(a, '/api/v1/accounts/1000123456/transactions?FromDate=20261201&ToDate=20261231', FUSION);
-    check('REST txns date filter', J(r).RowCount === 2, J(r).RowCount);
+    check('REST txns date filter (Dec 2 payroll, Dec 3 transfer, Dec 5 purchase)', J(r).RowCount === 3, J(r).RowCount);
     r = await soap(a, 'GetTransactionHistory', '<cor:AcctNum>1000123456</cor:AcctNum><cor:MaxRows>2</cor:MaxRows>');
     check('SOAP txns returns 2 rows', txt(r.text, 'RowCount') === '2');
 

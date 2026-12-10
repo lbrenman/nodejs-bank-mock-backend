@@ -129,13 +129,25 @@ function makeCrud(deps) {
   }
   const customerAccounts = (id) => Object.values(S().accounts).filter((a) => a.CustId === id);
 
-  function listCustomers(_p, _d, _q, who) {
-    const rows = Object.values(S().customers).map((c) => {
+  function listCustomers(_p, _d, q, who) {
+    const errors = [];
+    const num = (key, lo, hi, def) => {
+      const v = q && q[key];
+      if (v === undefined || v === null || String(v).trim() === '') return def;
+      const t = String(v).trim();
+      if (!/^\d+$/.test(t) || Number(t) < lo || Number(t) > hi) { errors.push(err(key, 'must be a whole number from ' + lo + ' to ' + hi)); return def; }
+      return Number(t);
+    };
+    const max = num('MaxRows', 1, 500, null);
+    const off = num('Offset', 0, 1000000, 0);
+    if (errors.length) return invalid(errors);
+    const all = Object.values(S().customers).map((c) => {
       const o = Object.assign({}, c);
       if (who.role === 'reader') o.SSN = '***-**-' + o.SSN.slice(-4);
       return o;
     });
-    return ok(200, 'Success', { Count: rows.length, Customers: rows });
+    const page = max === null ? all.slice(off) : all.slice(off, off + max);
+    return ok(200, 'Success', { Count: page.length, TotalCount: all.length, Customers: page });
   }
 
   function createCustomer(_p, data) {

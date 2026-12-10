@@ -48,6 +48,7 @@ const SPEC = [
   { name: 'CORE_ADMIN_PASSWORD', type: 'secret', def: 'Admin-Demo-2026', group: 'Accounts', desc: 'Password of the admin account. CHANGE BEFORE HOSTING.' },
   { name: 'CORE_ADMIN_APIKEY', type: 'apikey', def: 'none', group: 'Accounts', desc: 'X-API-Key of the admin account. Default: none (admin uses Basic or WS-Security only).' },
 
+  { name: 'CORE_SEED_CUSTOMERS', type: 'int', min: 3, max: 500, def: 30, group: 'Demo data', desc: 'How many customers the demo data set has (3 to 500). C1001 to C1003 are hand-made; the rest are generated deterministically, each account with a realistic history of dozens of transactions. The same number always gives the same data. 3 is the smallest set; applies at start-up and on every reset.' },
   { name: 'CORE_DEBUG', type: 'bool', def: false, group: 'Operations', desc: 'Log every SOAP request body (passwords masked) and the full reason for each rejected call.' },
   { name: 'CORE_MAX_BODY_BYTES', type: 'int', min: 1024, max: 104857600, def: 1000000, group: 'Operations', desc: 'Largest request body accepted, in bytes. Larger requests get HTTP 413.' },
 ];
@@ -326,6 +327,7 @@ function loadConfig(options) {
     protectContracts: values.CORE_PROTECT_CONTRACTS,
     realm: values.CORE_AUTH_REALM,
     wsseSkewMs: values.CORE_WSSE_CLOCK_SKEW_SECONDS * 1000,
+    seedCustomers: values.CORE_SEED_CUSTOMERS,
     debug: values.CORE_DEBUG,
     maxBody: values.CORE_MAX_BODY_BYTES,
     accounts,

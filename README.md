@@ -1,27 +1,30 @@
 # Legacy Core Banking Mock (Node.js, SOAP + REST, secured)
 
 A fake "legacy core" for the modernization demo. One backend, three interfaces (SOAP 1.1, SOAP 1.2,
-REST/JSON), identical data, real authentication, plus an admin CRUD API and a browser console (`backend_webapp`) for
-viewing and editing the data. **Zero dependencies**: just Node 16+ (built-in modules only, no `npm install`).
+REST/JSON), identical data, real authentication. Every interface can read **and** create, update and delete data (SOAP
+included), and a browser console (`backend_webapp`) lets you view and edit it. The demo data is realistic: 30 customers by
+default, each account with dozens to over a hundred transactions. **Zero dependencies**: just Node 16+ (built-in modules only, no `npm install`).
 
 | File | Purpose |
 |---|---|
 | `server.js` | The mock backend (SOAP, REST, security, serves the contracts) |
 | `config.js` | Configuration: loads `.env` and environment variables, validates them, `--show-config` |
-| `crud.js` | The rules behind the admin CRUD API (customers, accounts, transactions) |
+| `crud.js` | The rules behind the admin CRUD operations, shared by REST and SOAP (customers, accounts, transactions) |
+| `seed.js` | The demo data generator: hand-made C1001 to C1003 plus generated customers with long, realistic histories |
 | `backend_webapp.html` | `backend_webapp`: a single-page browser console for viewing and editing the data (served at `/backend_webapp`) |
 | `.env` | Your local configuration (ships with the defaults) |
 | `.env.example` | Template with `change-me-*` placeholders for secrets; commit this one |
 | `.gitignore` | Keeps `.env` and generated certificates out of git |
-| `legacy-core.wsdl` | SOAP 1.1 contract (document/literal wrapped) |
+| `legacy-core.wsdl` | SOAP 1.1 contract (document/literal wrapped): 17 operations |
 | `legacy-core-soap12.wsdl` | SOAP 1.2 contract (same operations, SOAP 1.2 binding) |
 | `legacy-core-both.wsdl` | Both bindings and ports in one document |
 | `plain/*.wsdl` | The same three contracts with elements only (no comments, documentation or whitespace) for importers that choke on the annotated files |
 | `openapi.yaml` | OpenAPI 3.0.3 contract for the REST/JSON mirror and the admin CRUD API, including security schemes |
 | `smoke_test.js` | 132 automated checks (SOAP 1.1, SOAP 1.2, REST, security, contracts, WSDL import, connector compatibility, diagnostics) |
-| `config_test.js` | 94 automated checks (`.env` parser, precedence, validation, hosting scenarios against real server processes) |
-| `crud_test.js` | 108 automated checks (CRUD rules, roles, history reconciliation, SOAP/REST consistency, serving of the web app) |
-| `webapp_e2e_test.py` | 77 browser checks that drive `backend_webapp` in headless Chromium. Optional: needs Playwright (see Tests) |
+| `config_test.js` | 102 automated checks (`.env` parser, precedence, validation, hosting scenarios against real server processes) |
+| `seed_test.js` | 31 automated checks (the demo data: determinism, reconciliation, no negative balances, valid records, size limits) |
+| `crud_test.js` | 172 automated checks (CRUD over REST and SOAP, roles, validation, history reconciliation, paging, the web app page) |
+| `webapp_e2e_test.py` | 85 browser checks that drive `backend_webapp` in headless Chromium. Optional: needs Playwright (see Tests) |
 | `package.json` | `npm start`, `npm test` shortcuts (no dependencies) |
 
 ## Run it
@@ -116,6 +119,12 @@ placeholders instead of the demo passwords). `.gitignore` keeps `.env` and gener
 | `CORE_ADMIN_PASSWORD` | `Admin-Demo-2026` | Password of the admin account. CHANGE BEFORE HOSTING. |
 | `CORE_ADMIN_APIKEY` | `none` | X-API-Key of the admin account. Default: none (admin uses Basic or WS-Security only). |
 
+**Demo data**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `CORE_SEED_CUSTOMERS` | `30` | How many customers the demo data set has (3 to 500). C1001 to C1003 are hand-made; the rest are generated deterministically, each account with a realistic history of dozens of transactions. The same number always gives the same data. 3 is the smallest set; applies at start-up and on every reset. |
+
 **Operations**
 
 | Variable | Default | What it does |
@@ -151,8 +160,8 @@ that Docker keeps the quotes. `$` is not expanded. Mistakes are reported with a 
   process manager.
 - **Health checks:** `GET /health` returns `{"status":"UP"}` without credentials. The server shuts down cleanly on
   `SIGTERM`/`SIGINT`.
-- **Files a deployment needs:** `server.js`, `config.js`, `crud.js`, `backend_webapp.html`, the three `legacy-core*.wsdl`
-  files and `openapi.yaml` (verified: this eight-file set runs on its own). The `plain/` copies, tests, Postman collection and README are
+- **Files a deployment needs:** `server.js`, `config.js`, `crud.js`, `seed.js`, `backend_webapp.html`, the three
+  `legacy-core*.wsdl` files and `openapi.yaml` (verified: this nine-file set runs on its own). The `plain/` copies, tests, Postman collection and README are
   optional (`?plain` WSDLs are generated on the fly).
 - **The web app and edit API are on by default.** With default or shared credentials that means anyone who can reach the
   server and knows the admin password can change the data. Set your own passwords, and set `CORE_WEBAPP=false` if you do
@@ -162,6 +171,8 @@ that Docker keeps the quotes. `$` is not expanded. Mistakes are reported with a 
 
 ## Operations (each exists as SOAP 1.1, SOAP 1.2 and REST)
 
+**Read and transfer** (the original operations)
+
 | SOAP operation | REST | Needs role |
 |---|---|---|
 | `GetCustomer` | `GET /api/v1/customers/{custId}` | reader+ |
@@ -169,6 +180,35 @@ that Docker keeps the quotes. `$` is not expanded. Mistakes are reported with a 
 | `GetAccountBalance` | `GET /api/v1/accounts/{acctNum}/balance` | reader+ |
 | `GetTransactionHistory` | `GET /api/v1/accounts/{acctNum}/transactions?FromDate=&ToDate=&MaxRows=` | reader+ |
 | `TransferFunds` | `POST /api/v1/transfers` | teller+ |
+
+**Create, read, update and delete** (the SOAP service is no longer read-only; these apply exactly the same rules as the REST API)
+
+| SOAP operation | REST | Needs role |
+|---|---|---|
+| `GetCustomers` (`MaxRows`, `Offset`) | `GET /api/v1/customers?MaxRows=&Offset=` | reader+ |
+| `CreateCustomer` | `POST /api/v1/customers` | admin |
+| `UpdateCustomer` | `PATCH /api/v1/customers/{custId}` | admin |
+| `DeleteCustomer` (`Cascade`) | `DELETE /api/v1/customers/{custId}?cascade=true` | admin |
+| `GetAccount` | `GET /api/v1/accounts/{acctNum}` | reader+ |
+| `CreateAccount` | `POST /api/v1/accounts` | admin |
+| `UpdateAccount` | `PATCH /api/v1/accounts/{acctNum}` | admin |
+| `DeleteAccount` (`Force`) | `DELETE /api/v1/accounts/{acctNum}?force=true` | admin |
+| `GetTransaction` | `GET /api/v1/transactions/{txnId}` | reader+ |
+| `CreateTransaction` | `POST /api/v1/accounts/{acctNum}/transactions` | admin |
+| `UpdateTransaction` | `PATCH /api/v1/transactions/{txnId}` | admin |
+| `DeleteTransaction` | `DELETE /api/v1/transactions/{txnId}` | admin |
+
+How the SOAP versions behave:
+
+- **Updates are partial.** Send the identifier and only the elements that change; an *empty* element clears an optional field
+  (`<c:Email/>`). Elements that are not fields of the record are rejected, never silently ignored.
+- **Outcomes ride in the body, with HTTP 200**, like every other operation here: `RespCode` `00` OK, `12` validation failed
+  (an `Errors` list names every bad field), `14` or `15` not found, `16` already exists, `17` still in use (add
+  `<Cascade>true</Cascade>` or `<Force>true</Force>` to delete anyway). A role that may not change data gets a SOAP fault with
+  HTTP 403, and nothing is changed.
+- **One data set.** What SOAP writes is what REST, the web app and the classic read operations return, and the other way
+  round. Histories stay reconciled: setting an account balance records an `ADJ` transaction, editing a transaction moves the
+  balance by the difference.
 
 JSON field names equal the XML element names, so one transformation mapping works for both.
 
@@ -204,13 +244,14 @@ browser never shows its own login box over the page. It works on the same origin
 
 ### The admin CRUD API (REST only)
 
-These operations are not in the WSDL. Reads need any role; creating, changing and deleting need `admin`. All of them
+These are the REST forms of the CRUD operations; the SOAP forms (`CreateCustomer`, `UpdateAccount` and so on, see the table
+above) are in the WSDL and follow the same rules. Reads need any role; creating, changing and deleting need `admin`. All of them
 are in `openapi.yaml`, and `GET /api/v1/me` tells a client who it is and what it may do.
 
 | Operation | Endpoint | Role |
 |---|---|---|
 | Who am I | `GET /api/v1/me` | any |
-| List / create customers | `GET /api/v1/customers`, `POST /api/v1/customers` | reader+ / admin |
+| List / create customers | `GET /api/v1/customers` (`?MaxRows=&Offset=` to page), `POST /api/v1/customers` | reader+ / admin |
 | Read / replace / change / delete a customer | `GET`, `PUT`, `PATCH`, `DELETE /api/v1/customers/{custId}` (`?cascade=true`) | reader+ / admin |
 | List / open accounts | `GET /api/v1/accounts` (`?CustId=`), `POST /api/v1/accounts` | reader+ / admin |
 | Read / replace / change / delete an account | `GET`, `PUT`, `PATCH`, `DELETE /api/v1/accounts/{acctNum}` (`?force=true`) | reader+ / admin |
@@ -231,7 +272,7 @@ The rules that keep the data consistent however it is edited:
 - **Dependents are protected.** `DELETE` of a customer with accounts, or an account with a non-zero balance, returns
   HTTP 409 with `RespCode` 17 unless you add `cascade=true` or `force=true`.
 - **Same fields on the wire.** Stored records keep the field order the WSDL's schema requires, so SOAP responses stay
-  schema-valid after any edit (checked against the WSDL's own XSD).
+  schema-valid after any edit (checked against the WSDL's own XSD, for every SOAP operation in both SOAP versions).
 
 ## SOAP 1.1 and SOAP 1.2
 
@@ -779,6 +820,51 @@ curl -i -u "$ADMIN" -X POST "$BASE/api/v1/customers" -H 'Content-Type: applicati
 curl -i -u "$CREDS" -X POST "$BASE/api/v1/customers" -H 'Content-Type: application/json' -d '{"FirstName":"No","LastName":"Way","SSN":"903-11-3333","DOB":"19900101"}'
 ```
 
+### SOAP CRUD
+
+The same lifecycle over SOAP. `soap_call` is a small helper that wraps the elements you give it in an envelope (SOAP 1.1 by
+default, pass `1.2` as the third argument for SOAP 1.2) and sends it as the admin. Run the block as a whole; IDs the server
+assigns are captured in shell variables. Every reply says what happened in `RespCode` (`00` OK, `12` validation, `15` not
+found, `17` still in use); the HTTP status is 200 for all of them.
+
+```bash
+soap_call() {
+  local op="$1" inner="$2" ver="${3:-1.1}" ns path ct
+  if [ "$ver" = 1.2 ]; then ns='http://www.w3.org/2003/05/soap-envelope'; path=soap12; ct='application/soap+xml; charset=utf-8'
+  else ns='http://schemas.xmlsoap.org/soap/envelope/'; path=soap; ct='text/xml; charset=utf-8'; fi
+  curl -s -u "$ADMIN" -X POST "$BASE/$path/CoreBankingService" -H "Content-Type: $ct" -d "<e:Envelope xmlns:e=\"$ns\" xmlns:c=\"http://legacybank.example.com/core/v1\"><e:Body><c:${op}Request>${inner}</c:${op}Request></e:Body></e:Envelope>"; echo
+}
+pick_id() { sed -n "s/.*<tns:$1>\([^<]*\)<\/tns:$1>.*/\1/p" | head -1; }
+# A page of customers (MaxRows and Offset are optional; TotalCount says how many exist)
+soap_call GetCustomers '<c:MaxRows>3</c:MaxRows><c:Offset>0</c:Offset>'
+# Create a customer: the ID is assigned and captured
+CUST=$(soap_call CreateCustomer '<c:FirstName>Lena</c:FirstName><c:LastName>Okafor</c:LastName><c:SSN>903-11-2222</c:SSN><c:DOB>19880214</c:DOB><c:City>Racine</c:City><c:State>WI</c:State>' | pick_id CustId); echo "created customer $CUST"
+# Change part of it: City changes, the empty <c:Email/> clears the email, everything else stays
+soap_call UpdateCustomer "<c:CustId>$CUST</c:CustId><c:City>Kenosha</c:City><c:Email/>"
+# Open an account with $500.00, then set the balance directly (an ADJ transaction records the difference)
+ACCT=$(soap_call CreateAccount "<c:CustId>$CUST</c:CustId><c:AcctType>CHK</c:AcctType><c:CurrBalCents>50000</c:CurrBalCents>" | pick_id AcctNum); echo "opened account $ACCT"
+soap_call UpdateAccount "<c:AcctNum>$ACCT</c:AcctNum><c:CurrBalCents>62500</c:CurrBalCents>"
+# Post a $25.50 debit, then correct it to $30.00 over SOAP 1.2; the balance follows
+TXN=$(soap_call CreateTransaction "<c:AcctNum>$ACCT</c:AcctNum><c:TxnType>POS</c:TxnType><c:DrCrInd>D</c:DrCrInd><c:AmtCents>2550</c:AmtCents><c:Descr>BOOKSTORE</c:Descr>" | pick_id TxnId); echo "posted $TXN"
+soap_call UpdateTransaction "<c:TxnId>$TXN</c:TxnId><c:AmtCents>3000</c:AmtCents>" 1.2
+soap_call GetAccount "<c:AcctNum>$ACCT</c:AcctNum>"
+# Protected deletes: RespCode 17 while the customer has an account (add <c:Cascade>true</c:Cascade> to override)
+soap_call DeleteCustomer "<c:CustId>$CUST</c:CustId>"
+# Clean up: the transaction, the account (Force, it still holds money), then the customer
+soap_call DeleteTransaction "<c:TxnId>$TXN</c:TxnId>"
+soap_call DeleteAccount "<c:AcctNum>$ACCT</c:AcctNum><c:Force>true</c:Force>"
+soap_call DeleteCustomer "<c:CustId>$CUST</c:CustId>"
+```
+
+Bad data gives `RespCode` 12 and an `Errors` list naming every problem (still HTTP 200). A teller or reader is refused with a SOAP
+fault and HTTP 403:
+
+```bash
+curl -u "$ADMIN" -X POST "$BASE/soap/CoreBankingService" -H 'Content-Type: text/xml; charset=utf-8' -d '<e:Envelope xmlns:e="http://schemas.xmlsoap.org/soap/envelope/" xmlns:c="http://legacybank.example.com/core/v1"><e:Body><c:CreateCustomerRequest><c:FirstName></c:FirstName><c:LastName>X</c:LastName><c:SSN>123</c:SSN><c:DOB>2099-01-01</c:DOB></c:CreateCustomerRequest></e:Body></e:Envelope>'
+
+curl -i -u "$CREDS" -X POST "$BASE/soap/CoreBankingService" -H 'Content-Type: text/xml; charset=utf-8' -d '<e:Envelope xmlns:e="http://schemas.xmlsoap.org/soap/envelope/" xmlns:c="http://legacybank.example.com/core/v1"><e:Body><c:DeleteCustomerRequest><c:CustId>C1001</c:CustId><c:Cascade>true</c:Cascade></c:DeleteCustomerRequest></e:Body></e:Envelope>'
+```
+
 ### Contracts and health
 
 ```bash
@@ -911,19 +997,33 @@ and only top-level node. The files still contain comments and `wsdl:documentatio
 
 ## Seed data
 
-| Customer | Name | Accounts |
-|---|---|---|
-| `C1001` | Maria Gonzalez | `1000123456` CHK ($2,543.12), `1000123457` SAV ($12,500.00) |
-| `C1002` | James Whitfield | `1000234567` CHK ($876.54), `1000234568` SAV ($5,400.25) |
-| `C1003` | Priya Raman | `1000345678` CHK ($15,233.99), `1000345679` SAV **frozen** |
+The demo data is generated by `seed.js` and is **deterministic**: the same size always gives the same customers, accounts and
+transactions, and every restart or reset returns to exactly that. Set how many customers with `CORE_SEED_CUSTOMERS` (3 to 500,
+default 30).
 
-All PII is fictitious (SSNs are in the never-issued 900-series). Customer records carry SSN, DOB,
-email, phone and address: ideal fuel for the AI Gateway redaction moment.
+| Size | Customers | Accounts | Transactions |
+|---|---|---|---|
+| `3` | 3 | 6 | about 350 |
+| `30` (default) | 30 | 53 | about 3,850 |
+| `100` | 100 | 172 | about 12,300 |
+| `500` | 500 | 819 | about 60,000 |
 
-Known quirk: each account's history was generated backwards from its current balance, so on the two seeded checking
-accounts of `C1001` and `C1002` the older "balance after" figures are negative (the implied opening balance is below
-zero). It is harmless and the newest figure always equals the current balance, but it looks odd in the web app. You can
-edit the transactions there, or ask for the seed amounts to be rebalanced.
+- **The hand-made three** (`C1001` Maria Gonzalez, `C1002` James Whitfield, `C1003` Priya Raman) are always present, with the
+  same account numbers, balances and newest transactions as in earlier versions, so existing demos and tests keep working:
+  `1000123456` CHK $2,543.12, `1000123457` SAV $12,500.00, `1000234567` CHK $876.54, `1000234568` SAV $5,400.25,
+  `1000345678` CHK $15,233.99, `1000345679` SAV (frozen). Their accounts now also have months of older history.
+- **Generated customers** (`C1004` upwards) have varied names, addresses and cities across the Midwest. Some lack an email,
+  phone or address, which exercises the optional SOAP elements. Most have a checking account, many also savings, a few have a
+  frozen or closed account (closed ones end at zero). Account numbers continue from `1000400001`.
+- **Realistic histories.** Checking accounts show payroll (monthly or twice a month), rent or mortgage, utilities, phone,
+  subscriptions, groceries, fuel, dining, shopping, ATM withdrawals, fees and transfers to savings, typically 60 to 160
+  transactions each. Savings accounts show monthly interest and transfers. Every history reconciles (the newest running
+  balance equals the current balance) and **no running balance is ever negative**.
+- **Transaction IDs** run from `T0000001`; the first 29 are the original ones. Account histories are in date order.
+
+All PII is fictitious (SSNs are in the never-issued 9xx range; phone numbers use the reserved 555-01xx block; emails use
+`example.com`, `example.org` or `example.net`). Customer records carry SSN, DOB, email, phone and address: ideal fuel for the AI
+Gateway redaction moment.
 
 ## Deliberately "legacy" quirks (this is what your iPaaS mapping fixes)
 
@@ -941,7 +1041,8 @@ edit the transactions there, or ask for the seed amounts to be rebalanced.
 
 `00` OK, `12` invalid txn (also: validation failed on the CRUD API), `13` invalid amount, `14` account not found,
 `15` customer not found, `16` already exists, `17` still in use, `51` insufficient funds, `62` account restricted,
-`63` security violation. `16` and `17` come only from the admin CRUD API and are HTTP 409; creating returns HTTP 201.
+`63` security violation. `16` and `17` come only from the CRUD operations (HTTP 409 on REST, RespCode in the body over SOAP);
+creating returns HTTP 201 on REST. Over SOAP, `12` from a CRUD operation comes with an `Errors` list naming each bad field.
 
 | | SOAP | REST |
 |---|---|---|
@@ -957,6 +1058,8 @@ Easy triggers: unknown ID `NOPE` (14/15), `AmtCents` 99999999 from `1000123456` 
   shows full SSNs to tellers. Put your API gateway in front to offer modern OAuth, rate limits and
   consumer-specific policies, with the gateway holding the backend credential (swap `fusion_svc` for
   `readonly_svc` to demonstrate least privilege).
+- **Pick the data size.** Run `CORE_SEED_CUSTOMERS=3 node server.js` for the small original set (easy to talk through), or
+  the default 30 (or more) for a more convincing browse, search and paging story. `GetCustomers` pages with `MaxRows` and `Offset`.
 - **Change the data live.** Open `/backend_webapp` as the admin, edit a customer or a balance, and call the same record
   through Fusion or Postman to show the change arriving. Its API activity panel shows the REST call behind every click.
 - **State persists in memory.** Run `POST /admin/reset` (as `demo_admin`), or use **Reset demo data** in the web app,
@@ -973,7 +1076,7 @@ Easy triggers: unknown ID `NOPE` (14/15), `AmtCents` 99999999 from `1000123456` 
 
 ## Postman
 
-`postman/Legacy-Core-Mock.postman_collection.json` (82 requests, ~375 assertions) and
+`postman/Legacy-Core-Mock.postman_collection.json` (100 requests, ~445 assertions) and
 `postman/Legacy-Core-Mock.postman_environment.json`.
 
 1. Start the mock, then import both files into Postman and select the environment.
@@ -989,16 +1092,18 @@ Easy triggers: unknown ID `NOPE` (14/15), `AmtCents` 99999999 from `1000123456` 
 | 5 · Security and roles | 401/403 behaviour, API keys, masked SSN for the reader role, XXE rejection, in SOAP 1.1, 1.2 and REST |
 | 6 · Contracts | The three WSDL variants, the elements-only WSDL, OpenAPI, health |
 | 7 · Admin CRUD | A customer's whole life over REST (create, patch, open an account, adjust the balance, post and edit a transaction, protected deletes, validation errors, role refusal), with SOAP calls showing the same data |
+| 8 · SOAP CRUD | The same lifecycle over SOAP (and SOAP 1.2): paged `GetCustomers`, create, partial update, balance adjustment, transactions, protected deletes, validation errors, and a teller refused with a fault |
 
-Folders 1, 2, 3 and 7 begin with an admin reset so results are repeatable. To aim the collection at your
+Folders 1, 2, 3, 7 and 8 begin with an admin reset so results are repeatable. To aim the collection at your
 gateway or iPaaS, change `baseUrl`, or override `restBase`, `soapUrl` and `soap12Url` separately.
 
 ## Tests
 
 ```bash
-npm test                  # runs the three Node suites: config_test.js, crud_test.js, smoke_test.js
+npm test                  # runs the four Node suites: config_test.js, seed_test.js, crud_test.js, smoke_test.js
 node config_test.js       # configuration only (add --unit to skip the server-process checks)
-node crud_test.js         # the admin CRUD API, its rules, and the web app page
+node seed_test.js         # the demo data generator (no server needed)
+node crud_test.js         # CRUD over REST and SOAP, its rules, paging, and the web app page
 node smoke_test.js        # the SOAP, REST and security behaviour
 
 # optional: drive backend_webapp in a real headless browser (needs Playwright)
@@ -1006,7 +1111,9 @@ pip install playwright && playwright install chromium
 npm run test:e2e          # or: python3 webapp_e2e_test.py
 ```
 
-`crud_test.js` (ports 8141-8142) covers roles on every create/update/delete, validation per field, dependent-record
+`seed_test.js` checks the generator directly: determinism, the size limits, that the hand-made accounts keep their balances
+and original transactions, that every history reconciles and never goes negative, that every customer passes the CRUD validation, and that the
+data is varied. `crud_test.js` (ports 8141-8143) covers roles on every create/update/delete, validation per field, dependent-record
 protection, that every account's history still reconciles after each kind of edit, that SOAP sees the changes, and the
 web app route with its Content-Security-Policy nonce. `webapp_e2e_test.py` runs the real page in headless Chromium:
 sign-in failures, full create/edit/delete flows for all three record types, the unsaved-changes guard, the three roles,
