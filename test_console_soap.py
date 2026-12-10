@@ -16,6 +16,7 @@ Groups
   mutations  create, edit, delete, transfer, adjust and reset through the UI over SOAP; each verified against the server over REST
   errors     business errors (insufficient funds, duplicate ID) show the same text over REST and SOAP
   switch     switching protocol in a session, the discard-changes guard, and the choice surviving a reload
+  logfull    a long reply (100 transactions) is shown in full in the activity log, over REST and SOAP
   resize     the activity panel can be dragged taller or shorter, by keyboard too, is clamped, resets, and is remembered
   perf       500 customers over SOAP: the page loads, and how long it takes (informational)
 
@@ -622,6 +623,38 @@ def g_switch(core, browser, shots, **_):
     s.close()
 
 
+def g_logfull(core, browser, **_):
+    core.rest('POST', '/admin/reset')
+    for proto in ('rest', 'soap11', 'soap12'):
+        s = Session(browser, core)
+        s.login(ADMIN, proto=proto)
+        rows = 0
+        for cid in ids_for(core):
+            s.pick_customer(cid)
+            for i in range(s.page.locator('#acctBody tbody tr').count()):
+                s.pick_account(i)
+                rows = s.page.locator('#txnBody tbody tr').count()
+                if rows >= 40:
+                    break
+            if rows >= 40:
+                break
+        check('logfull: found an account with a long history to test with (%s)' % proto, rows >= 40, rows)
+        # the newest entry is the GetTransactionHistory call that filled the table
+        text = s.page.evaluate("() => { const d = document.querySelector('#log details.call'); return d ? Array.from(d.querySelectorAll('pre')).map(p => p.textContent).join('\\n=====\\n') : ''; }")
+        resp = text.split('=====\n')[-1].replace('Response\n', '', 1)
+        if proto == 'rest':
+            try:
+                n = len(json.loads(resp)['Transactions'])
+            except ValueError:
+                n = -1
+            check('logfull: REST log entry holds the complete JSON reply (%d transactions, %d characters)' % (rows, len(resp)), n == rows and len(resp) > 6000, (n, rows, len(resp)))
+        else:
+            ver = 'env' if proto == 'soap12' else 'soapenv'
+            n = resp.count('<tns:Transaction>')
+            check('logfull: %s log entry holds all %d transactions and the closing envelope tag (%d characters)' % (proto, rows, len(resp)), n == rows and resp.rstrip().endswith('</%s:Envelope>' % ver) and len(resp) > 6000, (n, rows, len(resp), resp[-60:]))
+        s.close()
+
+
 def g_resize(core, browser, shots, **_):
     s = Session(browser, core)
     s.login(ADMIN, proto='soap11', remember=True)
@@ -699,14 +732,17 @@ MUTANTS = [
     ('every login looks like an admin', ("CanAdminister: admin })", "CanAdminister: true })"), ['roles']),
     ('cascade flag dropped on customer delete', ("Cascade: flag('cascade')", "Cascade: undefined"), ['mutations']),
     ('one customer missing from the account fan-out', ("const results = await pool(ids, 6,", "const results = await pool(ids.slice(1), 6,"), ['equiv']),
+    ('activity log cuts every message at 6,000 characters', ("const LOG_LIMIT = 300000;", "const LOG_LIMIT = 6000;"), ['logfull']),
     ('dragging the activity bar moves the wrong way', ("setH(startH + (startY - e.clientY), false)", "setH(startH + (e.clientY - startY), false)"), ['resize']),
     ('WS-Security header sent AND Authorization header', ("if (!creds) Object.assign(headers, authHeaders());", "Object.assign(headers, authHeaders());"), ['wsse']),
 ]
 
 
-def run_mutants(browser):
+def run_mutants(browser, match=''):
     survivors = []
     for name, patch, groups in MUTANTS:
+        if match and match not in name:
+            continue
         before = len(RESULTS)
         core = Core(PORT_MUTANT, html_patch=patch)
         sess = {}
@@ -746,7 +782,7 @@ def run(groups, core, browser, shots, quick=False, sessions_out=None):
         g_xsd(sessions=sessions)
     if 'wsse' in groups:
         g_wsse(sessions=sessions, core=core)
-    for g, fn in [('roles', g_roles), ('authfail', g_authfail), ('mutations', g_mutations), ('errors', g_errors), ('switch', g_switch), ('resize', g_resize)]:
+    for g, fn in [('roles', g_roles), ('authfail', g_authfail), ('mutations', g_mutations), ('errors', g_errors), ('switch', g_switch), ('logfull', g_logfull), ('resize', g_resize)]:
         if g in groups:
             fn(core=core, browser=browser, shots=shots)
     if not sessions_out and sessions:
@@ -758,9 +794,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--only', default='')
     ap.add_argument('--mutants', action='store_true')
+    ap.add_argument('--match', default='', help='with --mutants: only mutants whose name contains this text')
     ap.add_argument('--shots', default='')
     a = ap.parse_args()
-    allg = ['schema', 'equiv', 'xsd', 'wsse', 'roles', 'authfail', 'errors', 'mutations', 'switch', 'resize', 'perf']
+    allg = ['schema', 'equiv', 'xsd', 'wsse', 'roles', 'authfail', 'errors', 'mutations', 'switch', 'logfull', 'resize', 'perf']
     groups = [g for g in a.only.split(',') if g] or allg
     if a.shots:
         Path(a.shots).mkdir(parents=True, exist_ok=True)
@@ -768,7 +805,7 @@ def main():
         browser = pw.chromium.launch()
         try:
             if a.mutants:
-                surv = run_mutants(browser)
+                surv = run_mutants(browser, a.match)
                 print('\n%d mutants, %d survived%s' % (len(MUTANTS), len(surv), (': ' + ', '.join(surv)) if surv else ''))
                 return 1 if surv else 0
             core = Core(PORT_SUITE)

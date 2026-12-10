@@ -361,6 +361,10 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     if (state.calls.length > 40) state.calls.pop();
     renderLog();
   }
+  // A full 100-transaction reply is about 60 KB of XML, so the log keeps up to 300,000 characters per message and says so
+  // when it has to cut (it used to cut every message at 6,000, which hid the end of a normal transaction list).
+  const LOG_LIMIT = 300000;
+  const clipLog = (t) => (t.length > LOG_LIMIT ? t.slice(0, LOG_LIMIT) + '\n\n[... ' + (t.length - LOG_LIMIT).toLocaleString('en-US') + ' more characters not shown]' : t);
   async function restCall(method, path, body, opts) {
     const o = opts || {};
     const started = performance.now();
@@ -376,7 +380,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
       try { data = JSON.parse(text); } catch (e) { data = null; }
     } catch (e) { networkError = e; }
     logCall({ time: new Date(), method: method, path: path, status: networkError ? 0 : res.status, ms: Math.round(performance.now() - started),
-      req: payload === undefined ? '' : JSON.stringify(body, null, 2), res: networkError ? String(networkError) : (data ? JSON.stringify(data, null, 2) : text).slice(0, 6000) });
+      req: payload === undefined ? '' : JSON.stringify(body, null, 2), res: networkError ? String(networkError) : clipLog(data ? JSON.stringify(data, null, 2) : text) });
     if (networkError) return { ok: false, status: 0, data: null, networkError: networkError };
     if (res.status === 401 && !o.keepSession) signOut('The server did not accept your sign-in. Please sign in again.');
     return { ok: res.ok, status: res.status, data: data };
@@ -513,7 +517,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   }
   function logSoap(raw, out, label, ms) {
     logCall({ time: new Date(), method: 'SOAP ' + raw.ver, path: label || raw.op, status: raw.http, respCode: out.respCode, ms: ms === undefined ? raw.ms : ms,
-      req: raw.shown, res: raw.networkError ? String(raw.networkError) : prettyXml(raw.text).slice(0, 6000) });
+      req: raw.shown, res: raw.networkError ? String(raw.networkError) : clipLog(prettyXml(raw.text)) });
   }
 
   // One SOAP call, answered in the same shape as a REST call: { ok, status, data }.
