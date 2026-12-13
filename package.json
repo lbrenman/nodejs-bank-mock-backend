@@ -1,6 +1,6 @@
 {
   "name": "legacy-core-mock",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Mock legacy core banking backend: SOAP 1.1 + SOAP 1.2 (read, create, update, delete) + REST/JSON, a browser console (backend_webapp), realistic demo data, WS-Security, Basic and API-key auth. Zero dependencies.",
   "private": true,
   "main": "server.js",
@@ -11,7 +11,8 @@
     "test": "node config_test.js && node seed_test.js && node crud_test.js && node smoke_test.js && node persist_test.js && node turso_test.js",
     "config": "node server.js --show-config",
     "test:e2e": "python3 webapp_e2e_test.py",
-    "test:refresh-ui": "python3 webapp_refresh_test.py"
+    "test:refresh-ui": "python3 webapp_refresh_test.py",
+    "test:keepalive-ui": "python3 webapp_keepalive_test.py"
   },
   "engines": {
     "node": ">=16"

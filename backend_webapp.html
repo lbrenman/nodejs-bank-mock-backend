@@ -74,6 +74,7 @@ button, input, select { font: inherit; color: inherit; }
 .proto { font-size: 13px; }
 .session select { width: auto; min-height: 28px; padding: 2px 8px; font-size: 13px; }
 .session .check { gap: 6px; }
+.keepinfo.bad { color: var(--red); }
 .login #loginWsseRow { margin: -4px 0 12px; }
 .login .field .help { margin-top: 4px; }
 
@@ -224,6 +225,9 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     <label class="proto soft" for="protoSel">Protocol</label>
     <select id="protoSel" aria-label="Protocol"><option value="rest">REST (JSON)</option><option value="soap11">SOAP 1.1</option><option value="soap12">SOAP 1.2</option></select>
     <label class="check" id="wsseRow" hidden><input type="checkbox" id="wsseSel"> WS-Security</label>
+    <label class="check soft" id="keepRow" for="keepSel" title="Sends a small health-check request (GET /health) to this server on a timer, so a host that sleeps when idle (such as Render Free) stays awake during a demo. It works while this tab stays open."><input type="checkbox" id="keepSel"> Keep alive</label>
+    <select id="keepEvery" aria-label="Keep-alive interval" hidden><option value="60">every 1 min</option><option value="300">every 5 min</option><option value="600">every 10 min</option></select>
+    <span class="who keepinfo" id="keepInfo" hidden></span>
     <button class="btn small" id="reloadBtn" type="button">Reload</button>
     <button class="btn small" id="refreshBtn" type="button" title="Move every transaction date forward so the newest history ends today. Balances and your edits are not changed.">Refresh dates</button>
     <button class="btn small" id="resetBtn" type="button">Reset demo data</button>
@@ -676,6 +680,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     state.auth = null; state.me = null; state.customers = []; state.accounts = []; state.txns = [];
     state.selCust = state.selAcct = state.selTxn = null; state.inspector = null; state.dirty = false;
     try { sessionStorage.removeItem('coreLedgerAuth'); } catch (e) { /* storage unavailable */ }
+    keep.on = false; saveKeep(); keepApply(); // signing out ends the keep-alive
     showLogin(message);
   }
   let useKey = false;
@@ -694,6 +699,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     $('#resetBtn').hidden = !canEdit();
     $('#refreshBtn').hidden = !canEdit();
     syncProtoUi();
+    loadKeep(); keepApply();
     await loadCore();
     refreshAsOf();
   }
@@ -1180,6 +1186,34 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     await loadCore({ keepInspector: true });
     refreshAsOf();
   }
+  /* ---- keep alive: a timer in this page sends GET /health, so a host that sleeps when idle stays awake during a demo ---- */
+  const keep = { on: false, every: 300, timer: null, lastAt: 0, ok: true };
+  function loadKeep() {
+    let s = null;
+    try { s = JSON.parse(sessionStorage.getItem('coreLedgerKeepAlive') || 'null'); } catch (e) { s = null; }
+    keep.on = !!(s && s.on);
+    keep.every = s && [60, 300, 600].indexOf(s.every) >= 0 ? s.every : 300;
+  }
+  function saveKeep() { try { sessionStorage.setItem('coreLedgerKeepAlive', JSON.stringify({ on: keep.on, every: keep.every })); } catch (e) { /* storage unavailable */ } }
+  function renderKeep() {
+    $('#keepSel').checked = keep.on;
+    $('#keepEvery').hidden = !keep.on; $('#keepEvery').value = String(keep.every);
+    const info = $('#keepInfo');
+    info.hidden = !keep.on;
+    info.classList.toggle('bad', keep.on && !keep.ok);
+    info.textContent = !keep.lastAt ? 'Pinging...' : (keep.ok ? 'Last ping ' : 'Ping failed ') + new Date(keep.lastAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  }
+  async function keepPing() {
+    let ok = false;
+    try { ok = (await fetch('/health', { cache: 'no-store', credentials: 'omit' })).ok; } catch (e) { ok = false; }
+    keep.ok = ok; keep.lastAt = Date.now(); renderKeep();   // not written to the API activity log: it would drown the calls being demonstrated
+  }
+  function keepApply() {
+    if (keep.timer) { clearInterval(keep.timer); keep.timer = null; }
+    keep.lastAt = 0; keep.ok = true;
+    if (keep.on) { keep.timer = setInterval(keepPing, keep.every * 1000); keepPing(); }
+    renderKeep();
+  }
   async function resetData() {
     const ok = await confirmDialog({ title: 'Reset all data?', danger: true, confirmLabel: 'Reset demo data', paragraphs: ['This replaces every customer, account and transaction with the original demo set. Your edits will be lost.'] });
     if (!ok) return;
@@ -1278,6 +1312,9 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   })();
   $('#resetBtn').addEventListener('click', resetData);
   $('#refreshBtn').addEventListener('click', refreshDates);
+  $('#keepSel').addEventListener('change', function (e) { keep.on = e.target.checked; saveKeep(); keepApply(); });
+  $('#keepEvery').addEventListener('change', function (e) { keep.every = parseInt(e.target.value, 10); saveKeep(); keepApply(); });
+  document.addEventListener('visibilitychange', function () { if (keep.on && !document.hidden && Date.now() - keep.lastAt > keep.every * 1000) keepPing(); }); // timers of a hidden tab run late
   $('#search').addEventListener('input', function (e) { state.filter = e.target.value; renderCustomers(); });
   $('#newCustBtn').addEventListener('click', () => startNew('customer'));
   $('#newAcctBtn').addEventListener('click', () => startNew('account'));

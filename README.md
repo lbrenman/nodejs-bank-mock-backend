@@ -244,6 +244,9 @@ writable the server refuses to start and says so, rather than silently running w
 inside the project folder is writable on Render and would be lost on the next restart, so check the start-up line
 `Data     : loaded ...` or `created ...` in the Render log (it also shows the as-of date). Run a single instance.
 
+For a live demo on the Free plan, wake the service a few minutes before you start (open `/health`), then tick **Keep alive** in the
+web app so it does not go back to sleep while you present.
+
 ## Operations (each exists as SOAP 1.1, SOAP 1.2 and REST)
 
 **Read and transfer** (the original operations)
@@ -1165,6 +1168,14 @@ Easy triggers: unknown ID `NOPE` (14/15), `AmtCents` 99999999 from `1000123456` 
   through Fusion or Postman to show the change arriving. Its API activity panel shows the REST call behind every click.
 - **State persists in memory** unless `CORE_DATA_FILE` is set. Run `POST /admin/reset` (as `demo_admin`), or use **Reset demo data** in the web app,
   before each demo (with `CORE_SEED_ASOF=today` this also makes the dates current). To make the dates current **without** losing edits, use **Refresh dates**.
+- **Keep alive for demos.** A host that sleeps when idle (the Render Free plan, after 15 idle minutes) takes about a minute to
+  wake. Tick **Keep alive** in the page header before you start (every 1, 5 or 10 minutes; 5 is the default): the page then
+  sends `GET /health` on that timer and shows "Last ping 04:01:09 PM" (red "Ping failed ..." if one does not get through; it
+  keeps trying). It works for any role, is remembered across a reload of the tab, switches off when you sign out, and does not
+  appear in the API activity panel. Limits: it only runs while this tab is open (a hidden tab's timers run late, which is why
+  the default is 5 minutes and not 14, and the page pings at once when the tab becomes visible again), and it cannot wake a
+  host that is already asleep, because the page itself would not have loaded. Wake the service first, then tick it. For
+  traffic from other places (the gateway, an AI agent), any request to the service counts as activity, not just this one.
 - **Backend swap punchline:** run a second instance (`node server.js 8081`) as the "modern core"
   stand-in and repoint the integration from `:8080` to `:8081`.
 - **If the SOAP connector struggles:** try Basic first (most widely supported), then WS-Security
@@ -1207,6 +1218,7 @@ node seed_test.js         # the demo data generator (no server needed)
 node crud_test.js         # CRUD over REST and SOAP, its rules, paging, and the web app page
 node smoke_test.js        # the SOAP, REST and security behaviour
 node persist_test.js      # CORE_DATA_FILE and CORE_SEED_ASOF against real server processes (ports 8144-8149)
+python3 webapp_keepalive_test.py  # the Keep alive toggle (Playwright fake clock, counts real /health requests; port 8171)
 python3 webapp_refresh_test.py   # the Refresh dates button and the "Dates as of" text in headless Chromium (Playwright; port 8170)
 node turso_test.js        # CORE_TURSO_URL against an in-process fake of Turso's /v2/pipeline endpoint (ports 8151-8157, 8160)
 
