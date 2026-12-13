@@ -1162,6 +1162,12 @@ Easy triggers: unknown ID `NOPE` (14/15), `AmtCents` 99999999 from `1000123456` 
   shows full SSNs to tellers. Put your API gateway in front to offer modern OAuth, rate limits and
   consumer-specific policies, with the gateway holding the backend credential (swap `fusion_svc` for
   `readonly_svc` to demonstrate least privilege).
+- **On a phone.** The page shows one screen at a time: the customer list, then the customer (accounts and transactions as
+  cards instead of tables, with *Edit* and *Edit account* buttons), then the edit form, with a back bar at the top. The
+  header collapses to a **Menu** button that holds the protocol, keep-alive, reload, refresh, reset and sign-out controls.
+  Save and Revert stay at the bottom edge while you edit, and the API activity bar stays at the bottom of the list and
+  customer screens. Buttons are at least 44px tall and text fields use 16px type, so iOS Safari does not zoom in when you
+  tap one. A phone held sideways gets the same layout; a window wider than 760px gets the three-pane desktop layout.
 - **Pick the data size.** Run `CORE_SEED_CUSTOMERS=3 node server.js` for the small original set (easy to talk through), or
   the default 30 (or more) for a more convincing browse, search and paging story. `GetCustomers` pages with `MaxRows` and `Offset`.
 - **Change the data live.** Open `/backend_webapp` as the admin, edit a customer or a balance, and call the same record
@@ -1218,6 +1224,7 @@ node seed_test.js         # the demo data generator (no server needed)
 node crud_test.js         # CRUD over REST and SOAP, its rules, paging, and the web app page
 node smoke_test.js        # the SOAP, REST and security behaviour
 node persist_test.js      # CORE_DATA_FILE and CORE_SEED_ASOF against real server processes (ports 8144-8149)
+python3 webapp_mobile_test.py     # the page on phones: every screen at 390, 360 and 320px, navigation, touch sizes, sideways phone, desktop unchanged (port 8172)
 python3 webapp_keepalive_test.py  # the Keep alive toggle (Playwright fake clock, counts real /health requests; port 8171)
 python3 webapp_refresh_test.py   # the Refresh dates button and the "Dates as of" text in headless Chromium (Playwright; port 8170)
 node turso_test.js        # CORE_TURSO_URL against an in-process fake of Turso's /v2/pipeline endpoint (ports 8151-8157, 8160)

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>backend_webapp: core ledger</title>
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2312615A'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h11' stroke='%23F6F7F4' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
@@ -201,13 +201,112 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   .section.accounts, .section.txns { flex: none; }
   .section .pane-body { max-height: 46vh; }
 }
-@media (max-width: 759px) {
+.menu-btn, .mbar, .phone-only { display: none; }
+.tools { display: contents; }
+@media (hover: none) {
+  .row:hover, tbody tr:hover { background: transparent; }
+  .row[aria-current="true"], tbody tr[aria-current="true"] { background: var(--band); }
+}
+
+/* ---------- phones (and a phone held sideways): one screen at a time ---------- */
+@media (max-width: 759px), (pointer: coarse) and (max-height: 500px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body { display: block; height: auto; min-height: 100%; font-size: 15px; }
+  button, .row, tbody tr, summary, select, label.check { touch-action: manipulation; }
   .col-opened { display: none; }
-  .workspace { grid-template-columns: minmax(0, 1fr); grid-template-areas: "cust" "main" "insp"; }
-  .pane.cust { border-right: 0; }
-  .topbar { padding: 10px 14px; }
-  .btn { min-height: 38px; }
-  th, td { padding-inline: 8px; }
+  .phone-only { display: inline-flex; }
+
+  /* header: brand and Menu on one row, status below, controls in a drop-down panel */
+  .topbar { padding: 10px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); gap: 4px 10px; align-items: center; }
+  .brand { order: 0; gap: 8px; }
+  .brand h1 { font-size: 20px; }
+  .brand span { display: none; }
+  .menu-btn { display: inline-flex; order: 1; }
+  #session[hidden] + .menu-btn { display: none; }
+  .session { order: 2; width: 100%; gap: 2px 12px; }
+  .session .status { flex: 1 1 100%; }
+  .tools { display: none; width: 100%; grid-template-columns: 1fr 1fr; gap: 8px; padding: 10px 0 4px; }
+  body.menu-open .tools { display: grid; }
+  .tools > label.proto { grid-column: 1 / -1; margin-bottom: -4px; }
+  .tools > select, .tools > label.check, .tools > .keepinfo { grid-column: 1 / -1; }
+  .tools > .btn { width: 100%; }
+  .session select { width: 100%; }
+
+  /* the bar that says where you are and takes you back */
+  .mbar { display: flex; align-items: center; gap: 6px; position: sticky; top: 0; z-index: 8; background: var(--paper); border-bottom: 1px solid var(--rule-strong);
+    padding: 4px max(10px, env(safe-area-inset-right)) 4px max(6px, env(safe-area-inset-left)); min-height: 52px; }
+  .mbar .mtitle { flex: 1; min-width: 0; font-family: var(--serif); font-weight: 600; font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+  .mbar #mBack { flex: none; padding-inline: 8px; }
+  .mbar #mEdit { flex: none; }
+
+  /* one pane at a time, no scrolling boxes inside the page */
+  .workspace { display: block; }
+  .pane { display: block; }
+  .pane.cust, .pane.main { border-right: 0; }
+  body[data-screen="list"] .pane.main, body[data-screen="list"] .pane.insp,
+  body[data-screen="detail"] .pane.cust, body[data-screen="detail"] .pane.insp,
+  body[data-screen="edit"] .pane.cust, body[data-screen="edit"] .pane.main { display: none; }
+  .pane-body, .section .pane-body, .pane-body.cust-list { max-height: none; overflow: visible; }
+  .pane-head { padding: 12px max(14px, env(safe-area-inset-left)) 12px max(14px, env(safe-area-inset-right)); flex-wrap: wrap; }
+  .pane.main .pane-head .head-actions { width: 100%; justify-content: flex-start; }
+  .pane.main .pane-head > div:first-child { flex: 1 1 100%; }
+  .pane.main .section.txns .pane-head > .btn { margin-left: auto; }
+  .search { position: sticky; top: 0; z-index: 4; background: var(--paper); padding: 10px max(14px, env(safe-area-inset-left)); }
+  .row { min-height: 60px; padding: 12px max(14px, env(safe-area-inset-left)); align-items: center; }
+  .insp-body { padding: 16px max(14px, env(safe-area-inset-left)) 8px; overflow: visible; }
+  .insp .pane-head { padding-top: 14px; }
+
+  /* touch sizes: 44px targets, 16px text in fields (anything smaller makes iOS zoom the page when a field is tapped) */
+  .btn, .btn.small { min-height: 44px; padding: 8px 14px; font-size: 15px; }
+  input[type=text], input[type=password], input[type=date], select, textarea { min-height: 46px; font-size: 16px; padding: 8px 10px; }
+  .session select { min-height: 46px; font-size: 16px; padding: 8px 10px; }
+  .check { min-height: 44px; font-size: 15px; gap: 10px; }
+  .check input { width: 24px; height: 24px; flex: none; }
+  .field-head label { font-size: 14px; }
+  .field { margin-bottom: 16px; }
+  .form-actions { position: sticky; bottom: 0; z-index: 3; background: var(--sheet); margin: 12px calc(-1 * max(14px, env(safe-area-inset-left))) 0; padding: 10px max(14px, env(safe-area-inset-left)) calc(10px + env(safe-area-inset-bottom)); }
+  .form-actions .btn { flex: 1 1 0; }
+  .form-danger .btn { width: 100%; }
+  .login { margin-top: 5vh; }
+  .login .actions { flex-direction: column; align-items: stretch; }
+
+  /* tables become cards */
+  table.acct, table.txn, table.acct tbody, table.txn tbody { display: block; }
+  table.acct thead, table.txn thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  table.acct tr, table.txn tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: baseline;
+    padding: 12px max(14px, env(safe-area-inset-left)); border-bottom: 1px solid var(--rule); min-height: 64px; }
+  table.acct td, table.txn td { display: block; padding: 0; border: 0; min-width: 0; overflow-wrap: anywhere; }
+  table.acct td:nth-child(1) { grid-area: 1 / 1 / 3 / 2; font-weight: 600; }
+  table.acct td:nth-child(1) .sub { font-weight: 400; }
+  table.acct td:nth-child(2) { grid-area: 3 / 1; color: var(--soft); font-size: 13px; }
+  table.acct td:nth-child(3) { grid-area: 1 / 2; font-family: var(--serif); font-size: 17px; font-weight: 600; }
+  table.acct td:nth-child(4) { grid-area: 2 / 2; color: var(--soft); font-size: 13px; }
+  table.acct td:nth-child(4)::before { content: "Available "; }
+  table.acct td.col-opened { display: none; }
+  table.txn td:nth-child(1) { grid-area: 2 / 1; color: var(--soft); font-size: 13px; }
+  table.txn td:nth-child(2) { grid-area: 1 / 1; font-weight: 600; }
+  table.txn td:nth-child(2) .sub { font-weight: 400; }
+  table.txn td:nth-child(3) { grid-area: 1 / 2; font-weight: 600; }
+  table.txn td:nth-child(4) { grid-area: 2 / 2; color: var(--soft); font-size: 13px; }
+  table.txn td:nth-child(4)::before { content: "Balance "; }
+  .balance-line { padding: 10px max(14px, env(safe-area-inset-left)); }
+
+  /* activity log: a bar that stays at the bottom of the screen, hidden while editing */
+  .activity { position: sticky; bottom: 0; z-index: 7; padding-bottom: env(safe-area-inset-bottom); }
+  .activity summary { min-height: 48px; display: flex; align-items: center; padding: 8px max(14px, env(safe-area-inset-left)); }
+  .activity .log, .activity.sized .log { height: auto; max-height: 45vh; }
+  .grip { display: none; }
+  .log .call > summary { flex-wrap: wrap; gap: 2px 10px; padding: 8px 14px; min-height: 44px; }
+  .log .call .p { flex: 1 1 100%; order: 3; }
+  .log pre { padding-inline: 14px; }
+  body[data-screen="edit"] .activity { display: none; }
+
+  /* dialogs and toasts */
+  dialog { width: calc(100% - 24px); max-height: calc(100dvh - 24px); overflow: auto; }
+  .dlg-body { padding-inline: 16px; }
+  .dlg-actions { flex-wrap: wrap; padding-inline: 16px; }
+  .dlg-actions .btn { flex: 1 1 140px; }
+  .toasts { left: 12px; right: 12px; max-width: none; bottom: calc(64px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .toast { animation: toast-in 0.18s ease-out; }
@@ -215,13 +314,14 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
 }
 </style>
 </head>
-<body>
+<body data-screen="list">
 <header class="topbar" role="banner">
   <div class="brand"><h1>Core ledger</h1><span>backend_webapp</span></div>
   <div class="session" id="session" hidden>
     <span class="status" id="status"><span class="dot" id="dot"></span><span id="statusText">Connected</span></span>
     <span class="who" id="who"></span>
     <span class="who" id="asOf" hidden></span>
+    <div class="tools" id="tools">
     <label class="proto soft" for="protoSel">Protocol</label>
     <select id="protoSel" aria-label="Protocol"><option value="rest">REST (JSON)</option><option value="soap11">SOAP 1.1</option><option value="soap12">SOAP 1.2</option></select>
     <label class="check" id="wsseRow" hidden><input type="checkbox" id="wsseSel"> WS-Security</label>
@@ -232,8 +332,15 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     <button class="btn small" id="refreshBtn" type="button" title="Move every transaction date forward so the newest history ends today. Balances and your edits are not changed.">Refresh dates</button>
     <button class="btn small" id="resetBtn" type="button">Reset demo data</button>
     <button class="btn small" id="signOutBtn" type="button">Sign out</button>
+    </div>
   </div>
+  <button class="btn small menu-btn" id="menuBtn" type="button" aria-expanded="false" aria-controls="tools">Menu</button>
 </header>
+<div class="mbar" id="mbar" hidden>
+  <button class="btn quiet" id="mBack" type="button">&lsaquo; Customers</button>
+  <div class="mtitle" id="mTitle"></div>
+  <button class="btn small" id="mEdit" type="button">Edit</button>
+</div>
 
 <main id="loginView" class="login" hidden>
   <h2>Sign in to the core ledger</h2>
@@ -269,7 +376,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   <section class="pane main" aria-label="Accounts and transactions">
     <div class="section accounts">
       <div class="pane-head"><div><h2 id="acctTitle">Accounts</h2><div class="sub" id="acctSub"></div></div>
-        <div class="head-actions"><button class="btn small" id="transferBtn" type="button">Transfer money</button><button class="btn small" id="newAcctBtn" type="button">New account</button></div></div>
+        <div class="head-actions"><button class="btn small" id="transferBtn" type="button">Transfer money</button><button class="btn small" id="newAcctBtn" type="button">New account</button><button class="btn small phone-only" id="editAcctBtn" type="button">Edit account</button></div></div>
       <div class="pane-body" id="acctBody"></div>
     </div>
     <div class="section txns">
@@ -681,6 +788,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     state.selCust = state.selAcct = state.selTxn = null; state.inspector = null; state.dirty = false;
     try { sessionStorage.removeItem('coreLedgerAuth'); } catch (e) { /* storage unavailable */ }
     keep.on = false; saveKeep(); keepApply(); // signing out ends the keep-alive
+    closeMenu(); setScreen('list');
     showLogin(message);
   }
   let useKey = false;
@@ -769,11 +877,12 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   }
 
   /* ================================================================ rendering: lists */
-  function renderAll() { renderCustomers(); renderAccounts(); renderTxns(); renderInspector(); applyRoleState(); }
+  function renderAll() { renderCustomers(); renderAccounts(); renderTxns(); renderInspector(); applyRoleState(); syncScreen(); }
   function applyRoleState() {
     const edit = canEdit();
     $('#newCustBtn').disabled = !edit; $('#newAcctBtn').disabled = !edit || !state.selCust; $('#newTxnBtn').disabled = !edit || !state.selAcct;
     $('#transferBtn').disabled = !canTransfer() || !state.selAcct; $('#transferBtn').hidden = !canTransfer();
+    $('#editAcctBtn').disabled = !state.selAcct; $('#editAcctBtn').textContent = edit ? 'Edit account' : 'Account details';
     const why = 'Editing needs an account with the admin role';
     ['newCustBtn', 'newAcctBtn', 'newTxnBtn'].forEach((id) => { const b = $('#' + id); if (!edit) b.title = why; else b.removeAttribute('title'); });
   }
@@ -816,7 +925,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
         el('td', { class: 'num', text: fmtMoney(a.AvailBalCents) }),
         el('td', { class: 'col-opened', text: fmtDate(a.OpenDate) })));
     });
-    body.append(el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Account' }), el('th', { scope: 'col', text: 'Status' }),
+    body.append(el('table', { class: 'acct' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Account' }), el('th', { scope: 'col', text: 'Status' }),
       el('th', { scope: 'col', class: 'num', text: 'Balance' }), el('th', { scope: 'col', class: 'num', text: 'Available' }), el('th', { scope: 'col', class: 'col-opened', text: 'Opened' }))), tbody));
   }
   function renderTxns() {
@@ -840,7 +949,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
         el('td', { class: 'num' + (debit ? ' debit' : ''), text: (debit ? '\u2212' : '') + fmtMoney(t.AmtCents) }),
         el('td', { class: 'num' + (t.RunBalCents < 0 ? ' debit' : ''), text: fmtMoney(t.RunBalCents) })));
     });
-    body.append(el('table', {}, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Date' }), el('th', { scope: 'col', text: 'Description' }),
+    body.append(el('table', { class: 'txn' }, el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Date' }), el('th', { scope: 'col', text: 'Description' }),
       el('th', { scope: 'col', class: 'num', text: 'Amount' }), el('th', { scope: 'col', class: 'num', text: 'Balance after' }))), tbody));
   }
   const rowKey = (fn) => (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); } };
@@ -865,6 +974,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     state.inspector = { kind: 'customer', id: id };
     await loadTxns();
     renderAll();
+    if (isPhone()) setScreen('detail');
   }
   async function selectAccount(num) {
     if (!(await discardOk())) return;
@@ -878,12 +988,14 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     state.selTxn = id;
     state.inspector = { kind: 'txn', id: id };
     renderTxns(); renderInspector();
+    if (isPhone()) { state.editFrom = 'detail'; setScreen('edit'); }
   }
   async function startNew(kind) {
     if (!(await discardOk())) return;
     state.inspector = { kind: kind, id: null };
     if (kind === 'txn') state.selTxn = null;
     renderAll();
+    if (isPhone()) { state.editFrom = kind === 'customer' ? 'list' : 'detail'; setScreen('edit'); return; }   // no keyboard pops up by itself on a phone
     const first = $('#inspector input:not([readonly]), #inspector select:not(:disabled)');
     if (first) first.focus();
   }
@@ -1024,6 +1136,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
         if (!(await discardOk())) return;
         if (isNew) state.inspector = fallbackInspector(ins.kind);
         renderInspector(); renderTxns();
+        if (isNew && isPhone()) setScreen(state.editFrom === 'list' ? 'list' : 'detail');
       } }));
     }
     form.addEventListener('submit', function (e) { e.preventDefault(); if (!readOnly) saveRecord(ins, rec, fields, inputs, errEls, banner, actions); });
@@ -1099,6 +1212,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     if (ins.kind === 'customer') state.selCust = d.Customer.CustId;
     if (ins.kind === 'account') { state.selCust = d.Account.CustId; state.selAcct = d.Account.AcctNum; }
     const next = ins.kind === 'txn' ? { kind: 'txn', id: d.Transaction.TxnId } : ins.kind === 'account' ? { kind: 'account', id: d.Account.AcctNum } : { kind: 'customer', id: d.Customer.CustId };
+    if (isPhone()) setScreen('detail');
     await loadCore({ inspector: next, selTxn: ins.kind === 'txn' ? d.Transaction.TxnId : null });
   }
   async function deleteRecord(kind, rec) {
@@ -1126,6 +1240,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     toast(label + ' deleted');
     if (kind === 'customer') state.selCust = null;
     if (kind === 'account') state.selAcct = null;
+    if (isPhone()) setScreen(kind === 'customer' ? 'list' : 'detail');
     await loadCore(kind === 'txn' ? { inspector: { kind: 'account', id: state.selAcct } } : {});
   }
   async function transferDialog() {
@@ -1186,6 +1301,56 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     await loadCore({ keepInspector: true });
     refreshAsOf();
   }
+  /* ---- phones: one screen at a time (list, detail, edit). The CSS above does the showing and hiding; this only keeps track ---- */
+  const PHONE_Q = '(max-width: 759px), (pointer: coarse) and (max-height: 500px)';
+  const phoneMq = window.matchMedia(PHONE_Q);
+  const isPhone = () => phoneMq.matches;
+  function setScreen(name) {
+    state.screen = name;
+    document.body.dataset.screen = name;
+    renderMobileBar();
+    if (isPhone()) window.scrollTo(0, 0);
+  }
+  function renderMobileBar() {
+    const bar = $('#mbar');
+    const show = isPhone() && !$('#appView').hidden && state.screen !== 'list';
+    bar.hidden = !show;
+    if (!show) return;
+    if (state.screen === 'detail') {
+      const cust = custById(state.selCust);
+      $('#mBack').textContent = '\u2039 Customers';
+      $('#mTitle').textContent = cust ? fullName(cust) : 'Customer';
+      $('#mEdit').hidden = !cust; $('#mEdit').textContent = canEdit() ? 'Edit' : 'Details';
+    } else {
+      const ins = state.inspector, names = { customer: 'customer', account: 'account', txn: 'transaction' };
+      $('#mBack').textContent = '\u2039 Back';
+      const nm = ins ? (ins.id === null ? 'New ' : '') + names[ins.kind] : '';
+      $('#mTitle').textContent = nm.charAt(0).toUpperCase() + nm.slice(1);
+      $('#mEdit').hidden = true;
+    }
+  }
+  function syncScreen() {
+    if (!state.screen) state.screen = 'list';
+    if (isPhone() && !state.selCust && state.screen !== 'list') state.screen = 'list';
+    document.body.dataset.screen = state.screen;
+    renderMobileBar();
+  }
+  async function openEditor(ins) {
+    if (!(await discardOk())) return;
+    state.inspector = ins; state.editFrom = state.screen;
+    renderInspector();
+    setScreen('edit');
+  }
+  async function phoneBack() {
+    if (state.screen === 'edit') {
+      if (!(await discardOk())) return;
+      if (state.inspector && state.inspector.id === null) state.inspector = fallbackInspector(state.inspector.kind);
+      renderInspector();
+      setScreen(state.editFrom === 'list' ? 'list' : 'detail');
+    } else if (state.screen === 'detail') setScreen('list');
+  }
+  function closeMenu() { document.body.classList.remove('menu-open'); $('#menuBtn').setAttribute('aria-expanded', 'false'); }
+
   /* ---- keep alive: a timer in this page sends GET /health, so a host that sleeps when idle stays awake during a demo ---- */
   const keep = { on: false, every: 300, timer: null, lastAt: 0, ok: true };
   function loadKeep() {
@@ -1221,6 +1386,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     if (!res.ok) { toast((res.data && res.data.RespMsg) || 'The reset failed.', 'error'); return; }
     state.dirty = false; state.selCust = state.selAcct = null;
     toast('Demo data reset');
+    if (isPhone()) setScreen('list');
     await loadCore();
     refreshAsOf();
   }
@@ -1312,6 +1478,12 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   })();
   $('#resetBtn').addEventListener('click', resetData);
   $('#refreshBtn').addEventListener('click', refreshDates);
+  $('#menuBtn').addEventListener('click', function () { const open = document.body.classList.toggle('menu-open'); this.setAttribute('aria-expanded', open ? 'true' : 'false'); });
+  $('#tools').addEventListener('click', function (e) { if (e.target.closest('button')) closeMenu(); });   // a command from the menu closes it
+  $('#mBack').addEventListener('click', phoneBack);
+  $('#mEdit').addEventListener('click', function () { if (state.selCust) openEditor({ kind: 'customer', id: state.selCust }); });
+  $('#editAcctBtn').addEventListener('click', function () { if (state.selAcct) openEditor({ kind: 'account', id: state.selAcct }); });
+  if (phoneMq.addEventListener) phoneMq.addEventListener('change', syncScreen);
   $('#keepSel').addEventListener('change', function (e) { keep.on = e.target.checked; saveKeep(); keepApply(); });
   $('#keepEvery').addEventListener('change', function (e) { keep.every = parseInt(e.target.value, 10); saveKeep(); keepApply(); });
   document.addEventListener('visibilitychange', function () { if (keep.on && !document.hidden && Date.now() - keep.lastAt > keep.every * 1000) keepPing(); }); // timers of a hidden tab run late
