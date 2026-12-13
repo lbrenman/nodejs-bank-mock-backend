@@ -56,6 +56,8 @@ so the same behaviour can be set permanently in `.env` or an environment variabl
 | OpenAPI | `http://localhost:8080/openapi.yaml` |
 | Health | `http://localhost:8080/health` |
 | Reset demo data | `POST /admin/reset` (admin only) |
+| How old the data's dates are | `GET /admin/status` (admin only) |
+| Refresh the dates, keep the data | `POST /admin/refresh-dates` (admin only; also the **Refresh dates** button in the web app) |
 | Web app (view and edit the data) | `http://localhost:8080/backend_webapp` |
 
 The WSDL's endpoint address is rewritten to match the URL you fetched it from, and it honours
@@ -126,6 +128,11 @@ placeholders instead of the demo passwords). `.gitignore` keeps `.env` and gener
 | Variable | Default | What it does |
 |---|---|---|
 | `CORE_SEED_CUSTOMERS` | `30` | How many customers the demo data set has (3 to 500). C1001 to C1003 are hand-made; the rest are generated deterministically, each account with a realistic history of dozens of transactions. The same number always gives the same data. 3 is the smallest set; applies at start-up and on every reset. |
+| `CORE_SEED_ASOF` | `fixed` | Which date the demo data is "as of". fixed = the built-in data set, newest transactions on 2026-12-08 (what the tests and captured fixtures expect). today = every transaction date is moved forward so the newest history ends on the current day, used when the data is created from the seed: at first start-up, on every start without saved data, and on every reset (saved data is moved forward only by CORE_ROLL_ON_START or the refresh-dates API). A date such as 20270115 does the same for that day (not earlier than 20261208). Amounts, balances and IDs never change. |
+| `CORE_ROLL_ON_START` | `false` | When saved data (CORE_DATA_FILE or CORE_TURSO_URL) is loaded on a later day than it is dated, move its transaction dates forward to today automatically. Default false: a restart never changes the data, so a host that restarts often (an idle Render Free service) leaves it alone; refresh the dates yourself with POST /admin/refresh-dates or the Refresh dates button in the web app. Has no effect without saved data. |
+| `CORE_DATA_FILE` | (empty) | File that keeps the data between restarts (JSON, written atomically after every change). Empty = off: data lives in memory and every restart reseeds. If the file exists it is loaded instead of reseeding (CORE_SEED_CUSTOMERS then applies only to the next reset); if it does not exist it is created from the seed. A file that cannot be read or written stops the start-up. On hosts with an ephemeral file system (for example Render without a persistent disk) point this at the mounted disk, or the file is lost on every restart. POST /admin/reset reseeds and overwrites it. |
+| `CORE_TURSO_URL` | (empty) | Keep the data in a Turso (libSQL) database instead of a file, so it survives restarts on hosts with no persistent disk (for example the Render Free plan). The database URL from "turso db show <name> --url" (the https:// form from --http-url works too), such as libsql://mydb-myorg.turso.io. The data is one compressed row in a table named core_state, created on first use; saved after every change, loaded at start-up (then CORE_SEED_CUSTOMERS applies only to the next reset). Needs CORE_TURSO_AUTH_TOKEN. Use either this or CORE_DATA_FILE, not both. If the database cannot be reached or rejects the token the start-up stops. |
+| `CORE_TURSO_AUTH_TOKEN` | (empty) | Auth token for CORE_TURSO_URL, from "turso db tokens create <name>". Treat it like a password: set it as an environment variable on the host, never commit it. Not needed only for a local sqld on http://. |
 
 **Operations**
 
@@ -162,14 +169,80 @@ that Docker keeps the quotes. `$` is not expanded. Mistakes are reported with a 
   process manager.
 - **Health checks:** `GET /health` returns `{"status":"UP"}` without credentials. The server shuts down cleanly on
   `SIGTERM`/`SIGINT`.
-- **Files a deployment needs:** `server.js`, `config.js`, `crud.js`, `seed.js`, `backend_webapp.html`, the three
-  `legacy-core*.wsdl` files and `openapi.yaml` (verified: this nine-file set runs on its own). The `plain/` copies, tests, Postman collection and README are
-  optional (`?plain` WSDLs are generated on the fly).
+- **Files a deployment needs:** `server.js`, `config.js`, `crud.js`, `seed.js`, `store.js`, `backend_webapp.html`, the three
+  `legacy-core*.wsdl` files and `openapi.yaml` (this ten-file set runs on its own). The `plain/` copies, tests, Postman collection and README are
+  optional (`?plain` WSDLs are generated on the fly). `server.js` finds the WSDLs and `openapi.yaml` next to itself or in `WSDL/` and
+  `OpenAPI/` (this repository's layout). A contract file that is in neither place makes that one `?wsdl` or `/openapi.yaml` request fail.
 - **The web app and edit API are on by default.** With default or shared credentials that means anyone who can reach the
   server and knows the admin password can change the data. Set your own passwords, and set `CORE_WEBAPP=false` if you do
   not want the page served at all (the REST edit endpoints stay protected by the admin role either way).
-- **State is in memory** and per process: run a single instance, and expect a restart to reset the data, including
-  everything edited through the web app (`POST /admin/reset` does the same on demand).
+- **State is in memory by default** and per process: run a single instance, and expect a restart to reset the data, including
+  everything edited through the web app (`POST /admin/reset` does the same on demand). Set `CORE_DATA_FILE` to keep it
+  (see "Keeping the data between restarts" below).
+
+### Keeping the data between restarts, and keeping it fresh
+
+Two independent settings, both off by default (so tests and captured fixtures see the same data as always):
+
+- **`CORE_DATA_FILE=/path/state.json`** keeps the data between restarts. On start the file is loaded if it exists (the seed
+  is not used), otherwise it is created from the seed. After every change (any `POST`, `PUT`, `PATCH` or `DELETE`, SOAP
+  included) the state is written atomically (temp file, then rename) about a quarter of a second later, and once more on
+  `SIGTERM`/`SIGINT`. Requests that change nothing do not rewrite it. The server stops at start-up, with exit code 2 and
+  the file untouched, if the file is not valid JSON, is of another format version, or its folder cannot be written.
+  `POST /admin/reset` reseeds and overwrites the file. A saved file wins over `CORE_SEED_CUSTOMERS` until the next reset.
+- **`CORE_TURSO_URL` + `CORE_TURSO_AUTH_TOKEN`** keep the same data in a [Turso](https://turso.tech) (libSQL) database
+  instead, which is the way to persist on a host with no disk (the Render Free plan). Use it instead of `CORE_DATA_FILE`
+  (setting both stops the start-up). It talks to Turso's SQL-over-HTTP endpoint (`POST <url>/v2/pipeline`) with Node's own
+  `https` module, so there is still no dependency. The whole state is one gzip-compressed row in a table `core_state`
+  (created on first use; about 90 KB for the default 30 customers, about 1.3 MB for 500), written with a single statement,
+  so a save is all-or-nothing. Saves are debounced, never overlap, are coalesced during a burst, are retried every 5 seconds
+  if the database is unreachable (the API keeps answering meanwhile and the failure is logged once), and are flushed on
+  `SIGTERM`. At start-up the database must be reachable and the token valid, or the server stops with exit code 2 and says
+  why; saved data that cannot be read is never overwritten. The token is never printed (`--show-config` shows only its
+  length). To set it up:
+
+  ```bash
+  turso db create legacy-core-demo
+  turso db show legacy-core-demo --url            # libsql://legacy-core-demo-<org>.turso.io  -> CORE_TURSO_URL
+  turso db tokens create legacy-core-demo         # -> CORE_TURSO_AUTH_TOKEN (keep it secret)
+  ```
+
+  To look at the data, or to start over, in the Turso shell: `SELECT id, as_of, customers, saved_at FROM core_state;` and
+  `DELETE FROM core_state;` (the next start reseeds).
+- **`CORE_SEED_ASOF=today`** moves every transaction date forward by the same number of days, so the newest history ends
+  on the current day instead of 2026-12-08. Amounts, running balances, transaction IDs, account open dates and birth dates
+  do not change, so C1001's checking account still shows $2,543.12 current and $2,493.12 available. Use `20270115` (not
+  earlier than `20261208`) to pick the date yourself. Applied at start-up and on every reset. Day-of-month habits (pay day, rent day) and
+  weekdays shift with the dates; that is cosmetic.
+- **You decide when dates move.** By default nothing moves saved data by itself: a restart (even one every 15 minutes on an
+  idle Render Free service) loads exactly what was saved, and the start-up line says how old the dates are. Two ways to
+  bring them to today:
+  - **On demand (the default way):** `POST /admin/refresh-dates` as `demo_admin`, or **Refresh dates** in the web app
+    (it shows "Dates as of 2026-12-08 (5 days old)" next to the buttons and asks before it acts). Every transaction date
+    moves forward by the same number of days so the newest history ends today; balances, IDs and all your edits stay. It
+    never moves dates backward, so pressing it twice does nothing the second time. Transactions posted after the data's
+    as-of date (a transfer you made today) are kept in order and never pushed past today. `{"asOf":"20261210"}` in the body
+    targets another day (a real date, not later than today). Saved data is updated a moment later.
+  - **Automatically at start (opt-in):** `CORE_ROLL_ON_START=true` does the same refresh whenever saved data is loaded on a
+    later day.
+  `POST /admin/reset` is the other button: it throws the data away and reseeds (dated per `CORE_SEED_ASOF`).
+  `CORE_SEED_ASOF` itself only matters when data is created from the seed: the first start, a start with no saved data, and
+  a reset.
+
+**On Render** the file system is ephemeral unless a persistent disk is attached, and disks are available only on paid
+instance types (not on the Free plan; Free web services also spin down after 15 idle minutes, and their local files
+are lost whenever they spin down, restart or redeploy). So:
+
+| Render setup | What you get |
+|---|---|
+| Free web service, `CORE_SEED_ASOF=today`, no saved data | Every cold start reseeds, so dates are fresh; edits and transfers are lost at every spin-down. First request after idle takes about a minute. |
+| Free web service, Turso (`CORE_TURSO_URL`, `CORE_TURSO_AUTH_TOKEN`), `CORE_SEED_ASOF=today` | Edits and transfers survive spin-downs, restarts and deploys, and dates stay as they are until you press Refresh dates (or set `CORE_ROLL_ON_START=true`). The first request after idle still takes about a minute (the service itself sleeps), and each start reads the database. |
+| Paid web service, persistent disk at `/var/data`, `CORE_DATA_FILE=/var/data/core-state.json`, `CORE_SEED_ASOF=today` | Edits survive restarts and deploys; dates move only when you refresh them; no idle spin-down. |
+
+Only data under the disk's mount path survives, so point `CORE_DATA_FILE` inside it. If the folder is missing or not
+writable the server refuses to start and says so, rather than silently running without persistence; but a path
+inside the project folder is writable on Render and would be lost on the next restart, so check the start-up line
+`Data     : loaded ...` or `created ...` in the Render log (it also shows the as-of date). Run a single instance.
 
 ## Operations (each exists as SOAP 1.1, SOAP 1.2 and REST)
 
@@ -449,6 +522,16 @@ Reset the in-memory data to the seeded state (admin only), especially before a t
 
 ```bash
 curl -u "$ADMIN" -X POST "$BASE/admin/reset"
+```
+
+How old are the dates, and bring them to today without losing anything (admin only; see "Keeping the data between restarts"):
+
+```bash
+curl -u "$ADMIN" "$BASE/admin/status"
+# {"asOf":"20261208","today":"20261213","daysBehind":5,"persistence":"turso","rollOnStart":false,"customers":30}
+curl -u "$ADMIN" -X POST "$BASE/admin/refresh-dates"
+# {"status":"refreshed","previousAsOf":"20261208","asOf":"20261213","daysMoved":5}
+curl -u "$ADMIN" -X POST "$BASE/admin/refresh-dates" -H 'Content-Type: application/json' -d '{"asOf":"20261210"}'   # another day
 ```
 
 Tip: append `| jq .` to REST commands and `| xmllint --format -` to SOAP commands for readable output.
@@ -1017,7 +1100,7 @@ and only top-level node. The files still contain comments and `wsdl:documentatio
 
 The demo data is generated by `seed.js` and is **deterministic**: the same size always gives the same customers, accounts and
 transactions, and every restart or reset returns to exactly that. Set how many customers with `CORE_SEED_CUSTOMERS` (3 to 500,
-default 30).
+default 30). The dates are fixed (newest history on 2026-12-08) unless you set `CORE_SEED_ASOF=today`; see "Keeping the data between restarts, and keeping it fresh".
 
 | Size | Customers | Accounts | Transactions |
 |---|---|---|---|
@@ -1080,8 +1163,8 @@ Easy triggers: unknown ID `NOPE` (14/15), `AmtCents` 99999999 from `1000123456` 
   the default 30 (or more) for a more convincing browse, search and paging story. `GetCustomers` pages with `MaxRows` and `Offset`.
 - **Change the data live.** Open `/backend_webapp` as the admin, edit a customer or a balance, and call the same record
   through Fusion or Postman to show the change arriving. Its API activity panel shows the REST call behind every click.
-- **State persists in memory.** Run `POST /admin/reset` (as `demo_admin`), or use **Reset demo data** in the web app,
-  before each demo.
+- **State persists in memory** unless `CORE_DATA_FILE` is set. Run `POST /admin/reset` (as `demo_admin`), or use **Reset demo data** in the web app,
+  before each demo (with `CORE_SEED_ASOF=today` this also makes the dates current). To make the dates current **without** losing edits, use **Refresh dates**.
 - **Backend swap punchline:** run a second instance (`node server.js 8081`) as the "modern core"
   stand-in and repoint the integration from `:8080` to `:8081`.
 - **If the SOAP connector struggles:** try Basic first (most widely supported), then WS-Security
@@ -1118,11 +1201,14 @@ gateway or iPaaS, change `baseUrl`, or override `restBase`, `soapUrl` and `soap1
 ## Tests
 
 ```bash
-npm test                  # runs the four Node suites: config_test.js, seed_test.js, crud_test.js, smoke_test.js
+npm test                  # runs the six Node suites: config_test.js, seed_test.js, crud_test.js, smoke_test.js, persist_test.js, turso_test.js
 node config_test.js       # configuration only (add --unit to skip the server-process checks)
 node seed_test.js         # the demo data generator (no server needed)
 node crud_test.js         # CRUD over REST and SOAP, its rules, paging, and the web app page
 node smoke_test.js        # the SOAP, REST and security behaviour
+node persist_test.js      # CORE_DATA_FILE and CORE_SEED_ASOF against real server processes (ports 8144-8149)
+python3 webapp_refresh_test.py   # the Refresh dates button and the "Dates as of" text in headless Chromium (Playwright; port 8170)
+node turso_test.js        # CORE_TURSO_URL against an in-process fake of Turso's /v2/pipeline endpoint (ports 8151-8157, 8160)
 
 # optional: drive backend_webapp in a real headless browser (needs Playwright)
 pip install playwright && playwright install chromium
@@ -1147,6 +1233,8 @@ web app route with its Content-Security-Policy nonce. `webapp_e2e_test.py` runs 
 sign-in failures, full create/edit/delete flows for all three record types, the unsaved-changes guard, the three roles,
 hostile markup shown as text, no CSP violations, and phone, tablet and dark layouts. It starts its own server, ignores
 your `.env`, and `E2E_SHOTS=dir` saves screenshots.
+
+`turso_test.js` proves our side of the Turso protocol (request shape, typed arguments, bearer token, retries, error messages, start-up failures, slow and failing databases) against a fake of the endpoint; it cannot prove what the real service does.
 
 `config_test.js` covers the `.env` parser, precedence (flag > environment > `.env` > default), validation, secret
 masking, a check that `.env` and `.env.example` document exactly the settings the code knows, and hosting

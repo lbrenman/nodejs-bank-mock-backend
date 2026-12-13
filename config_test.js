@@ -102,6 +102,38 @@ bad({ CORE_SEED_CUSTOMERS: '2' }, 'CORE_SEED_CUSTOMERS', 'seed size below 3 reje
 bad({ CORE_SEED_CUSTOMERS: '501' }, 'CORE_SEED_CUSTOMERS', 'seed size above 500 rejected');
 bad({ CORE_SEED_CUSTOMERS: 'many' }, 'CORE_SEED_CUSTOMERS', 'non-numeric seed size rejected');
 check('seed size: default 30, configurable', noFile().config.seedCustomers === 30 && noFile({ env: { CORE_SEED_CUSTOMERS: '120' } }).config.seedCustomers === 120);
+check('seed as-of: default is fixed', noFile().config.seedAsOf === 'fixed');
+check('seed as-of: today and an explicit date are accepted (case and spaces ignored)', noFile({ env: { CORE_SEED_ASOF: ' TODAY ' } }).config.seedAsOf === 'today' && noFile({ env: { CORE_SEED_ASOF: '20270115' } }).config.seedAsOf === '20270115' && noFile({ env: { CORE_SEED_ASOF: 'Fixed' } }).config.seedAsOf === 'fixed');
+bad({ CORE_SEED_ASOF: 'tomorrow' }, 'CORE_SEED_ASOF', 'seed as-of: a word other than fixed/today rejected');
+bad({ CORE_SEED_ASOF: '2027-01-15' }, 'CORE_SEED_ASOF', 'seed as-of: a dashed date rejected (write YYYYMMDD)');
+bad({ CORE_SEED_ASOF: '20270230' }, 'CORE_SEED_ASOF', 'seed as-of: 30 February rejected');
+bad({ CORE_SEED_ASOF: '20261207' }, 'CORE_SEED_ASOF', 'seed as-of: a date before the built-in data ends rejected');
+check('data file: default is off (empty)', noFile().config.dataFile === '');
+const tok = 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3MDAwMDAwMDB9.c2lnbmF0dXJl';
+check('roll on start: default is off, true/false and yes/no accepted', noFile().config.rollOnStart === false && noFile({ env: { CORE_ROLL_ON_START: 'true' } }).config.rollOnStart === true && noFile({ env: { CORE_ROLL_ON_START: 'no' } }).config.rollOnStart === false);
+bad({ CORE_ROLL_ON_START: 'sometimes' }, 'CORE_ROLL_ON_START', 'roll on start: a non-boolean rejected');
+check('turso: default is off', noFile().config.tursoUrl === '' && noFile().config.tursoToken === '');
+check('turso: libsql:// and wss:// become https, a trailing slash and /v2/pipeline are dropped', noFile({ env: { CORE_TURSO_URL: 'libsql://mydb-org.turso.io', CORE_TURSO_AUTH_TOKEN: tok } }).config.tursoUrl === 'https://mydb-org.turso.io' &&
+  noFile({ env: { CORE_TURSO_URL: 'wss://mydb-org.turso.io/', CORE_TURSO_AUTH_TOKEN: tok } }).config.tursoUrl === 'https://mydb-org.turso.io' &&
+  noFile({ env: { CORE_TURSO_URL: 'https://mydb-org.turso.io/v2/pipeline', CORE_TURSO_AUTH_TOKEN: tok } }).config.tursoUrl === 'https://mydb-org.turso.io');
+check('turso: a local sqld on http:// works without a token', noFile({ env: { CORE_TURSO_URL: 'http://127.0.0.1:8080' } }).errors.length === 0 && noFile({ env: { CORE_TURSO_URL: 'ws://localhost:8080' } }).config.tursoUrl === 'http://localhost:8080');
+check('turso: the token is kept (a long JWT of 100+ characters is accepted)', noFile({ env: { CORE_TURSO_URL: 'libsql://a-b.turso.io', CORE_TURSO_AUTH_TOKEN: tok } }).config.tursoToken === tok && tok.length > 64);
+bad({ CORE_TURSO_URL: 'mydb-org.turso.io', CORE_TURSO_AUTH_TOKEN: tok }, 'CORE_TURSO_URL', 'turso: a URL without a scheme rejected');
+bad({ CORE_TURSO_URL: 'ftp://mydb.turso.io', CORE_TURSO_AUTH_TOKEN: tok }, 'CORE_TURSO_URL', 'turso: an unsupported scheme rejected');
+bad({ CORE_TURSO_URL: 'libsql://user:pw@mydb.turso.io', CORE_TURSO_AUTH_TOKEN: tok }, 'CORE_TURSO_URL', 'turso: credentials inside the URL rejected');
+bad({ CORE_TURSO_URL: 'libsql://mydb.turso.io?authToken=abc', CORE_TURSO_AUTH_TOKEN: tok }, 'CORE_TURSO_URL', 'turso: a query string (token in the URL) rejected');
+bad({ CORE_TURSO_URL: 'libsql://mydb.turso.io', CORE_TURSO_AUTH_TOKEN: 'short' }, 'CORE_TURSO_AUTH_TOKEN', 'turso: a too-short token rejected');
+bad({ CORE_TURSO_URL: 'libsql://mydb.turso.io', CORE_TURSO_AUTH_TOKEN: 'has space in it, not a token' }, 'CORE_TURSO_AUTH_TOKEN', 'turso: a token with spaces rejected');
+bad({ CORE_TURSO_URL: 'libsql://mydb.turso.io' }, 'CORE_TURSO_AUTH_TOKEN', 'turso: an https database without a token rejected');
+bad({ CORE_TURSO_URL: 'libsql://mydb.turso.io', CORE_TURSO_AUTH_TOKEN: tok, CORE_DATA_FILE: 'x.json' }, 'CORE_DATA_FILE', 'turso: CORE_DATA_FILE together with CORE_TURSO_URL rejected');
+check('turso: a token without a URL is only a warning', noFile({ env: { CORE_TURSO_AUTH_TOKEN: tok } }).errors.length === 0 && noFile({ env: { CORE_TURSO_AUTH_TOKEN: tok } }).warnings.some((w) => /ignored/.test(w)));
+{
+  const shown = describeConfig(noFile({ env: { CORE_TURSO_URL: 'libsql://mydb-org.turso.io', CORE_TURSO_AUTH_TOKEN: tok } }));
+  check('--show-config: the Turso token is masked (only its length shows), the URL is shown', !shown.includes(tok) && !shown.includes(tok.slice(0, 20)) && /CORE_TURSO_AUTH_TOKEN\s+\*{8} \(\d+ characters\)/.test(shown) && shown.includes('https://mydb-org.turso.io'), shown);
+  const errs = noFile({ env: { CORE_TURSO_URL: 'libsql://mydb.turso.io', CORE_TURSO_AUTH_TOKEN: 'bad token with spaces!' } }).errors.join('\n');
+  check('validation: an invalid token is never echoed in the error', errs.includes('CORE_TURSO_AUTH_TOKEN') && !errs.includes('bad token with spaces'), errs);
+}
+check('data file: a relative path resolves against the working directory, an absolute one is kept', noFile({ env: { CORE_DATA_FILE: 'state/core.json' } }).config.dataFile === path.resolve(tmp, 'state/core.json') && noFile({ env: { CORE_DATA_FILE: '/var/data/core.json' } }).config.dataFile === '/var/data/core.json');
 bad({ CORE_READONLY_APIKEY: 'fusion-demo-key-7f3a9c1e' }, 'must be unique', 'duplicate API keys rejected');
 L = noFile({ env: { CORE_AUTH: 'nope', PORT: '0', CORE_FUSION_USER: 'a b' } });
 check('validation: all problems are reported together, not one at a time', L.errors.length === 3, L.errors);

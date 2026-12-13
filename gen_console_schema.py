@@ -17,12 +17,20 @@ from pathlib import Path
 from lxml import etree
 
 HERE = Path(__file__).resolve().parent
+
+def find_asset(name):
+    """A contract file next to this script, or in WSDL/ or OpenAPI/ (the repository layout)."""
+    for d in ('', 'WSDL', 'OpenAPI'):
+        if (HERE / d / name).exists():
+            return HERE / d / name
+    return HERE / name
+
 XS = '{http://www.w3.org/2001/XMLSchema}'
 BEGIN, END = '/* SCHEMA-BEGIN */', '/* SCHEMA-END */'
 
 
 def build():
-    root = etree.parse(str(HERE / 'legacy-core.wsdl')).getroot()
+    root = etree.parse(str(find_asset('legacy-core.wsdl'))).getroot()
     schema = root.find('.//' + XS + 'schema')
     types = {t.get('name'): t for t in schema.findall(XS + 'complexType')}
 

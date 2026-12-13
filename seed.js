@@ -2,7 +2,10 @@
 /**
  * Deterministic demo data for the legacy core mock. Zero dependencies.
  *
- *   buildSeed({ customers: 30 }) -> { customers, accounts, txns, txnCounter, confirmCounter }
+ *   buildSeed({ customers: 30, asOf: '20261215' }) -> { customers, accounts, txns, txnCounter, confirmCounter }
+ *   asOf (optional, YYYYMMDD) moves every transaction date forward by the same number of days so the newest history ends on
+ *   that day instead of on ANCHOR. Amounts, balances, running balances and IDs do not change. Omitted, earlier than ANCHOR
+ *   or invalid = the fixed data set. rollForward(state, days) does the same to a state that already exists.
  *
  * The first three customers (C1001 to C1003) are hand-made and keep exactly the balances and the newest transactions
  * that earlier versions had. Every account also gets a longer, realistic history, and further customers are generated
@@ -17,6 +20,7 @@ const MIN_CUSTOMERS = 3;
 const MAX_CUSTOMERS = 500;
 const DEFAULT_CUSTOMERS = 30;
 const HISTORY_END = '20261208';          // the newest generated transaction is on or before this day
+const ANCHOR = HISTORY_END;              // the date the built-in data is "as of"; buildSeed({ asOf }) moves everything forward from here
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const pad7 = (n) => String(n).padStart(7, '0');
@@ -31,6 +35,9 @@ function mulberry32(a) {
 const ymd = (d) => String(d.getUTCFullYear()) + pad2(d.getUTCMonth() + 1) + pad2(d.getUTCDate());
 const parseYmd = (s) => new Date(Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8)));
 function* dayRange(from, to) { for (let d = parseYmd(from); ymd(d) <= to; d = new Date(d.getTime() + 86400000)) yield d; }
+const isYmd = (s) => typeof s === 'string' && /^\d{8}$/.test(s) && ymd(parseYmd(s)) === s;
+const daysBetween = (a, b) => Math.round((parseYmd(b) - parseYmd(a)) / 86400000);
+const addDays = (s, n) => ymd(new Date(parseYmd(s).getTime() + n * 86400000));
 const signed = (t) => (t.DrCrInd === 'C' ? t.AmtCents : -t.AmtCents);
 
 const FIRST = ['Aaliyah', 'Aiden', 'Amara', 'Andre', 'Beatriz', 'Caleb', 'Camila', 'Dario', 'Elena', 'Emeka', 'Fatima', 'Gabriel', 'Hana', 'Isaac', 'Ingrid', 'Jamal', 'Kenji', 'Leila', 'Marcus', 'Nadia',
@@ -286,7 +293,26 @@ function buildSeed(opts) {
     let run = accounts[acct].CurrBalCents - list.reduce((s, t) => s + signed(t), 0);
     txns[acct] = list.map((t) => { run += signed(t); return { TxnId: t.TxnId, PostDate: t.PostDate, TxnType: t.TxnType, DrCrInd: t.DrCrInd, AmtCents: t.AmtCents, Descr: t.Descr, RunBalCents: run }; });
   }
-  return { customers, accounts, txns, txnCounter: counter, confirmCounter: 0 };
+  const state = { customers, accounts, txns, txnCounter: counter, confirmCounter: 0 };
+  const asOf = opts && opts.asOf;
+  if (isYmd(asOf) && asOf > ANCHOR) rollForward(state, daysBetween(ANCHOR, asOf));
+  return state;
 }
 
-module.exports = { buildSeed, MIN_CUSTOMERS, MAX_CUSTOMERS, DEFAULT_CUSTOMERS };
+// Move every transaction date in a state forward (or back) by whole days. Order, amounts and balances are untouched,
+// so reconciliation still holds. Account open dates and customer birth dates are not moved.
+// maxDate (optional, YYYYMMDD) caps the result: a transaction posted after the data's as-of date (a live transfer made
+// today, say) would otherwise be pushed into the future. The cap keeps dates in the same order and never later than maxDate.
+function rollForward(state, days, maxDate) {
+  if (!Number.isInteger(days) || days === 0) return state;
+  const cap = isYmd(maxDate) ? maxDate : null;
+  for (const acct of Object.keys(state.txns)) {
+    for (const t of state.txns[acct]) {
+      const moved = addDays(t.PostDate, days);
+      t.PostDate = cap && moved > cap ? cap : moved;
+    }
+  }
+  return state;
+}
+
+module.exports = { buildSeed, rollForward, isYmd, daysBetween, addDays, ANCHOR, MIN_CUSTOMERS, MAX_CUSTOMERS, DEFAULT_CUSTOMERS };

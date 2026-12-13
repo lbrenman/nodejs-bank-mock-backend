@@ -20,7 +20,7 @@
  *        GET  /api/v1/accounts/{acctNum}/balance
  *        GET  /api/v1/accounts/{acctNum}/transactions?FromDate=&ToDate=&MaxRows=
  *        POST /api/v1/transfers
- * Other  GET  /openapi.yaml    GET /health    POST /admin/reset (admin role)
+ * Other  GET  /openapi.yaml    GET /health    POST /admin/reset, GET /admin/status, POST /admin/refresh-dates (admin role)
  *
  * Security (all on by default; CORE_AUTH=false or --no-auth disables):
  *   - WS-Security UsernameToken (PasswordText or PasswordDigest with nonce + created, replay-protected)
@@ -39,7 +39,8 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadConfig, defaultConfig, describeConfig, usage } = require('./config');
 const { makeCrud, matchRoute } = require('./crud');
-const { buildSeed } = require('./seed');
+const { buildSeed, rollForward, isYmd, daysBetween, ANCHOR } = require('./seed');
+const { fileStore, tursoStore } = require('./store');
 
 const NS = 'http://legacybank.example.com/core/v1';
 const SOAPENV = 'http://schemas.xmlsoap.org/soap/envelope/';
@@ -61,6 +62,11 @@ applyConfig(defaultConfig(__dirname)); // sane defaults when this file is only r
 const ENDPOINT_HINT = 'Unknown resource. SOAP 1.1: POST /soap/CoreBankingService. SOAP 1.2: POST /soap12/CoreBankingService. REST: /api/v1/...';
 let rootSoapHintShown = false;
 const WSDL_FILES = { '1.1': 'legacy-core.wsdl', '1.2': 'legacy-core-soap12.wsdl', both: 'legacy-core-both.wsdl' };
+// The contract files (WSDLs, openapi.yaml) are looked for next to server.js first, then in WSDL/ and OpenAPI/ (the repository layout).
+function assetPath(name) {
+  for (const dir of ['', 'WSDL', 'OpenAPI']) { const p = path.join(HERE, dir, name); if (fs.existsSync(p)) return p; }
+  return path.join(HERE, name);             // not found anywhere: the caller's read reports ENOENT as before
+}
 
 // "Plain" WSDL for picky parsers: only elements remain. No comments, no wsdl:documentation (its text would be a
 // text node), no whitespace between tags, and the inline schema redeclares the namespaces it uses so it is
@@ -205,9 +211,106 @@ const child = (el, local, uri) => (el ? el.children.find((c) => c.local === loca
 // Seed data (all fictitious; SSNs are in the never-issued 9xx range)
 // ===========================================================================
 // The demo data lives in seed.js; its size comes from CORE_SEED_CUSTOMERS.
-function seed() { return buildSeed({ customers: CONFIG.seedCustomers }); }
+// Which date the data is "as of": CORE_SEED_ASOF = fixed (built-in data), today, or an explicit YYYYMMDD.
+function seedAsOf() {
+  const v = CONFIG.seedAsOf || 'fixed';
+  const d = v === 'today' ? today() : v === 'fixed' ? ANCHOR : v;
+  return d > ANCHOR ? d : ANCHOR;           // never earlier than the built-in data (an old clock must not shift it back)
+}
+function seed() { return buildSeed({ customers: CONFIG.seedCustomers, asOf: seedAsOf() }); }
 
 let STATE = seed();
+let STATE_ASOF = ANCHOR;                    // the date STATE's newest history is "as of" (kept in the data file)
+
+// ---------------------------------------------------------------------------
+// Optional persistence: CORE_DATA_FILE (a JSON file) or CORE_TURSO_URL (a Turso / libSQL database). The storage itself
+// is in store.js; this is the engine: debounced, serialized, retried, flushed on shutdown.
+// ---------------------------------------------------------------------------
+const FILE_FORMAT = 1;
+let STORE = null;                           // null = in memory only
+let lastWritten = null;                     // text last saved (without its timestamp), so an unchanged state is not saved again
+let saveTimer = null;
+let retryTimer = null;
+let inFlight = null;                        // promise of the save in progress (only one at a time)
+let dirtyAgain = false;                     // something changed while a save was running
+let lastSaveError = null;
+
+const snapshotText = () => JSON.stringify({ format: FILE_FORMAT, asOf: STATE_ASOF, seedCustomers: CONFIG.seedCustomers, savedAt: new Date().toISOString(), state: STATE });
+const bodyOf = (text) => text.replace(/"savedAt":"[^"]*",/, '');
+async function writeOnce(force) {
+  const text = snapshotText();
+  const body = bodyOf(text);
+  if (!force && body === lastWritten) return;
+  await STORE.save(text, { format: FILE_FORMAT, asOf: STATE_ASOF, customers: Object.keys(STATE.customers).length });
+  lastWritten = body;
+}
+// Save now (or after the save in progress). Never throws: a failure is logged once and retried every 5 seconds.
+function persistNow() {
+  if (!STORE) return Promise.resolve();
+  if (inFlight) { dirtyAgain = true; return inFlight; }
+  inFlight = (async () => {
+    try {
+      do { dirtyAgain = false; await writeOnce(false); } while (dirtyAgain);
+      if (lastSaveError) console.log('Data store: saving works again (' + STORE.label + ').');
+      lastSaveError = null;
+    } catch (e) {
+      if (lastSaveError !== e.message) console.error('ERROR could not save the data to ' + STORE.label + ': ' + e.message + ' (will retry every 5 seconds)');
+      lastSaveError = e.message;
+      if (!retryTimer) { retryTimer = setTimeout(() => { retryTimer = null; persistNow(); }, 5000); retryTimer.unref(); }
+    } finally { inFlight = null; }
+  })();
+  return inFlight;
+}
+function scheduleSave() {
+  if (!STORE || saveTimer) return;
+  saveTimer = setTimeout(() => { saveTimer = null; persistNow(); }, 250);
+  saveTimer.unref();
+}
+function flushSave() {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  return persistNow();
+}
+// Load STATE from the store, or seed and create it. Returns a short description for the banner; throws on a problem
+// that must stop the start-up (unusable store, unreadable or invalid saved data) rather than silently reseeding over it.
+async function initPersistence() {
+  STORE = CONFIG.tursoUrl ? tursoStore({ url: CONFIG.tursoUrl, token: CONFIG.tursoToken }) : CONFIG.dataFile ? fileStore(CONFIG.dataFile) : null;
+  if (!STORE) { STATE = seed(); STATE_ASOF = seedAsOf(); return null; }
+  await STORE.check();
+  const raw = await STORE.load();
+  const cannotWrite = (e) => new Error(STORE.setting + ': cannot write to ' + STORE.label + ': ' + e.message);
+  if (raw === null) {
+    STATE = seed(); STATE_ASOF = seedAsOf();
+    try { await writeOnce(true); } catch (e) { throw cannotWrite(e); }
+    return 'created ' + STORE.label + ' from the seed (' + Object.keys(STATE.customers).length + ' customers, as of ' + STATE_ASOF + ')';
+  }
+  let doc;
+  try { doc = JSON.parse(raw); } catch (e) { throw new Error(STORE.setting + ': the data in ' + STORE.label + ' is not valid JSON (' + e.message + '). Fix or delete it; it was not overwritten.'); }
+  const st = doc && doc.state;
+  const ok = doc && doc.format === FILE_FORMAT && isYmd(doc.asOf) && st && ['customers', 'accounts', 'txns'].every((k) => st[k] && typeof st[k] === 'object') &&
+    Number.isInteger(st.txnCounter) && Number.isInteger(st.confirmCounter);
+  if (!ok) throw new Error(STORE.setting + ': the data in ' + STORE.label + ' is not a data file of this version (format ' + FILE_FORMAT + '). Fix or delete it; it was not overwritten.');
+  STATE = st; STATE_ASOF = doc.asOf;
+  let note = 'loaded ' + STORE.label + ' (' + Object.keys(STATE.customers).length + ' customers, as of ' + STATE_ASOF + ')';
+  const t = today();
+  if (t > STATE_ASOF) {
+    const d = daysBetween(STATE_ASOF, t);
+    if (CONFIG.rollOnStart) { rollForward(STATE, d, t); STATE_ASOF = t; note += '; dates rolled forward ' + d + ' day' + (d === 1 ? '' : 's') + ' to ' + t; }
+    else note += '; dates are ' + d + ' day' + (d === 1 ? '' : 's') + ' old and left as they are (refresh them with POST /admin/refresh-dates or the web app)';
+  }
+  try { await writeOnce(true); } catch (e) { throw cannotWrite(e); }   // also proves the store is writable before the server starts listening
+  if (Object.keys(STATE.customers).length !== CONFIG.seedCustomers) note += '; CORE_SEED_CUSTOMERS=' + CONFIG.seedCustomers + ' is applied at the next reset';
+  return note;
+}
+
+// What the admin page shows next to its buttons. asOf = the day the newest history is dated; daysBehind = how stale that is.
+function dataStatus() {
+  const now = today();
+  return {
+    asOf: STATE_ASOF, today: now, daysBehind: Math.max(0, daysBetween(STATE_ASOF, now)),
+    persistence: STORE ? STORE.kind : 'memory', rollOnStart: !!CONFIG.rollOnStart,
+    customers: Object.keys(STATE.customers).length,
+  };
+}
 
 function today() {
   const d = new Date();
@@ -643,12 +746,12 @@ async function handle(req, res) {
         throw e;
       }
     }
-    if (p === '/openapi.yaml') return send(res, 200, 'application/yaml', fs.readFileSync(path.join(HERE, 'openapi.yaml')));
+    if (p === '/openapi.yaml') return send(res, 200, 'application/yaml', fs.readFileSync(assetPath('openapi.yaml')));
     if (/wsdl/i.test(url.search)) {
       // /soap -> SOAP 1.1 contract, /soap12 -> SOAP 1.2 contract; ?version=1.1|1.2|both overrides
       const asked = url.searchParams.get('version');
       const which = Object.prototype.hasOwnProperty.call(WSDL_FILES, asked) ? asked : (p.startsWith('/soap12') ? '1.2' : '1.1');
-      let wsdl = fs.readFileSync(path.join(HERE, WSDL_FILES[which]), 'utf8');
+      let wsdl = fs.readFileSync(assetPath(WSDL_FILES[which]), 'utf8');
       if (url.searchParams.has('plain')) wsdl = plainWsdl(wsdl); // elements only, see plainWsdl()
       return sendXml(res, 200, wsdl.split('http://localhost:8080').join(baseUrl(req)));
     }
@@ -700,7 +803,7 @@ async function handle(req, res) {
   }
 
   // ---- REST (all authenticated)
-  const isRest = p.startsWith('/api/v1/') || p === '/admin/reset';
+  const isRest = p.startsWith('/api/v1/') || p === '/admin/reset' || p === '/admin/status' || p === '/admin/refresh-dates';
   if (!isRest) return sendJson(res, 404, resp('12', ENDPOINT_HINT));
 
   let who;
@@ -715,8 +818,39 @@ async function handle(req, res) {
       if (req.method !== 'POST') return sendJson(res, 405, resp('12', 'Method not allowed'), { Allow: 'POST' });
       authorize(who, 'admin');
       STATE = seed();
-      NONCES.clear();
+      STATE_ASOF = seedAsOf();
+      NONCES.clear();                       // the file is rewritten by the save that follows every non-GET request
       return sendJson(res, 200, { status: 'reset' });
+    }
+
+    if (p === '/admin/status') {
+      if (req.method !== 'GET') return sendJson(res, 405, resp('12', 'Method not allowed'), { Allow: 'GET' });
+      authorize(who, 'admin');
+      return sendJson(res, 200, dataStatus());
+    }
+
+    if (p === '/admin/refresh-dates') {
+      if (req.method !== 'POST') return sendJson(res, 405, resp('12', 'Method not allowed'), { Allow: 'POST' });
+      authorize(who, 'admin');
+      const raw = await readBody(req, res);
+      if (raw === null) return undefined;
+      let asked;
+      try {
+        const params = JSON.parse(raw && raw.trim() ? raw : '{}');
+        if (params === null || typeof params !== 'object' || Array.isArray(params)) throw new Error('not an object');
+        asked = params.asOf;
+      } catch (e) { return sendJson(res, 400, resp('12', 'Malformed JSON request body')); }
+      const now = today();
+      if (asked !== undefined && asked !== null && asked !== '' && !(isYmd(String(asked)) && String(asked) <= now)) {
+        return sendJson(res, 400, resp('12', 'asOf must be a real date written YYYYMMDD, not later than today (' + now + ')'));
+      }
+      const target = asked ? String(asked) : now;
+      const previous = STATE_ASOF;
+      if (target <= previous) return sendJson(res, 200, { status: 'unchanged', previousAsOf: previous, asOf: previous, daysMoved: 0 });
+      const days = daysBetween(previous, target);
+      rollForward(STATE, days, target);      // every transaction date moves (none past the target); balances, IDs and edits do not; the save after this POST stores it
+      STATE_ASOF = target;
+      return sendJson(res, 200, { status: 'refreshed', previousAsOf: previous, asOf: target, daysMoved: days });
     }
 
     const parts = p.split('/').filter(Boolean).map((s) => { try { return decodeURIComponent(s); } catch (e) { return s; } });
@@ -788,6 +922,7 @@ function serveWebapp(res) {
 }
 
 function requestListener(req, res) {
+  if (STORE && req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') res.on('finish', scheduleSave);
   handle(req, res).catch((err) => {
     console.error('ERROR', err && err.stack ? err.stack : err);
     if (!res.headersSent) sendJson(res, 500, resp('12', 'Internal server error'));
@@ -851,7 +986,7 @@ function banner(loaded) {
   console.log(lines.join('\n'));
 }
 
-if (require.main === module) {
+if (require.main === module) (async () => {
   const loaded = loadConfig({ argv: process.argv.slice(2), baseDir: HERE });
   if (loaded.help) { console.log(usage()); process.exit(0); }
   if (loaded.errors.length) {
@@ -861,7 +996,8 @@ if (require.main === module) {
   }
   if (loaded.showConfig) { console.log(describeConfig(loaded)); process.exit(0); }
   applyConfig(loaded.config);
-  STATE = seed(); // rebuild with the configured size
+  let persistNote = null;
+  try { persistNote = await initPersistence(); } catch (e) { console.error(e.message); process.exit(2); } // seeds with the configured size and date, or loads the saved data
   const server = createServer(loaded.config);
   server.on('error', (e) => {
     console.error(e.code === 'EADDRINUSE' ? 'Port ' + loaded.config.port + ' is already in use. Set PORT (or pass a different port number).'
@@ -869,10 +1005,10 @@ if (require.main === module) {
       : 'Server error: ' + e.message);
     process.exit(1);
   });
-  server.listen(loaded.config.port, loaded.config.host, () => banner(loaded));
-  const shutdown = (sig) => () => { console.log('\nReceived ' + sig + ', shutting down.'); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };
+  server.listen(loaded.config.port, loaded.config.host, () => { banner(loaded); console.log('  Data     : ' + (persistNote || 'in memory (CORE_DATA_FILE and CORE_TURSO_URL not set); every restart reseeds, as of ' + STATE_ASOF)); });
+  const shutdown = (sig) => () => { console.log('\nReceived ' + sig + ', shutting down.'); const done = () => server.close(() => process.exit(0)); flushSave().then(done, done); setTimeout(() => process.exit(0), STORE && STORE.kind === 'turso' ? 10000 : 2000).unref(); };
   process.on('SIGINT', shutdown('SIGINT'));
   process.on('SIGTERM', shutdown('SIGTERM'));
-}
+})();
 
 module.exports = { parseXml, XmlError, seed, plainWsdl };

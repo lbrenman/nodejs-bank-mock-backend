@@ -21,7 +21,7 @@ info:
 
     **Security:** every `/api/v1` operation requires credentials, either HTTP Basic or an
     `X-API-Key` header. Roles: `reader` (read operations only; SSN is masked as `***-**-1234`),
-    `teller` (reads plus transfers), `admin` (everything, including `/admin/reset`).
+    `teller` (reads plus transfers), `admin` (everything, including `/admin/reset`, `/admin/status` and `/admin/refresh-dates`).
     Missing or invalid credentials return 401 with `RespCode` `63`; a valid user without the
     required role gets 403 with `RespCode` `63`.
 
@@ -688,6 +688,62 @@ paths:
                 type: object
                 properties:
                   status: { type: string, example: reset }
+
+  /admin/status:
+    get:
+      tags: [Admin]
+      operationId: getDataStatus
+      summary: How old the dates of the mock data are
+      description: Not part of the SOAP contract. Requires role `admin`. `asOf` is the day the newest history is dated (YYYYMMDD); `daysBehind` is how many days that is before today (server date).
+      responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Data status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  asOf: { type: string, example: '20261208' }
+                  today: { type: string, example: '20261213' }
+                  daysBehind: { type: integer, example: 5 }
+                  persistence: { type: string, enum: [memory, file, turso], example: turso }
+                  rollOnStart: { type: boolean, example: false }
+                  customers: { type: integer, example: 30 }
+  /admin/refresh-dates:
+    post:
+      tags: [Admin]
+      operationId: refreshDates
+      summary: Move every transaction date forward so the newest history ends today
+      description: |
+        Not part of the SOAP contract. Requires role `admin`. Unlike `/admin/reset` this keeps all data: balances, running balances,
+        IDs and every edit stay as they are; only transaction dates move, all by the same number of days. It never moves dates backward
+        (already current = `unchanged`). Saved data (file or Turso) is updated shortly after.
+        An optional body `{"asOf": "YYYYMMDD"}` targets another day, which must be a real date not later than today.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                asOf: { type: string, example: '20261210' }
+      responses:
+        '400': { description: Malformed body, or asOf is not a real date or is later than today }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '200':
+          description: Done (or nothing to do)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [refreshed, unchanged] }
+                  previousAsOf: { type: string, example: '20261208' }
+                  asOf: { type: string, example: '20261213' }
+                  daysMoved: { type: integer, example: 5 }
 
 components:
   securitySchemes:

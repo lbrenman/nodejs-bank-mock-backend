@@ -29,7 +29,16 @@ from lxml import etree
 from playwright.sync_api import sync_playwright
 
 HERE = Path(__file__).resolve().parent
-RUNTIME = ['server.js', 'config.js', 'crud.js', 'seed.js', 'backend_webapp.html', 'openapi.yaml', 'legacy-core.wsdl']
+RUNTIME = ['server.js', 'config.js', 'crud.js', 'seed.js', 'store.js', 'backend_webapp.html', 'openapi.yaml', 'legacy-core.wsdl']
+
+
+def find_asset(name):
+    """A runtime or contract file next to this script, or in WSDL/ or OpenAPI/ (the repository layout)."""
+    for d in ('', 'WSDL', 'OpenAPI'):
+        if (HERE / d / name).exists():
+            return HERE / d / name
+    return HERE / name
+
 ADMIN, TELLER, READER = ('demo_admin', 'Admin-Demo-2026'), ('fusion_svc', 'Fusion-Demo-2026'), ('readonly_svc', 'Readonly-Demo-2026')
 KEYS = {'fusion_svc': 'fusion-demo-key-7f3a9c1e', 'readonly_svc': 'readonly-demo-key-2b8d4e6f'}
 PORT_SUITE, PORT_MUTANT, PORT_PERF = 8190, 8191, 8192
@@ -57,7 +66,7 @@ class Core:
         self.port = port
         self.dir = Path(tempfile.mkdtemp(prefix='coretest_'))
         for f in RUNTIME:
-            shutil.copy(HERE / f, self.dir / f)
+            shutil.copy(find_asset(f), self.dir / f)
         if html_patch:
             p = self.dir / 'backend_webapp.html'
             h = p.read_text(encoding='utf-8')
@@ -246,7 +255,7 @@ def diff(a, b, limit=3):
 
 
 def load_xsd():
-    root = etree.parse(str(HERE / 'legacy-core.wsdl')).getroot()
+    root = etree.parse(str(find_asset('legacy-core.wsdl'))).getroot()
     sch = root.find('.//{http://www.w3.org/2001/XMLSchema}schema')
     return etree.XMLSchema(etree.fromstring(etree.tostring(sch)))
 

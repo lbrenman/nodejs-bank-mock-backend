@@ -22,7 +22,7 @@ const DEFAULT_ACCOUNTS = [
 
 // ---------------------------------------------------------------------------
 // The single list of settings: used for validation, --show-config, and the docs consistency test.
-// type: port | host | url | bool | int | path | realm | user | secret | apikey
+// type: port | host | url | bool | int | path | asof | tursourl | token | realm | user | secret | apikey
 // ---------------------------------------------------------------------------
 const SPEC = [
   { name: 'PORT', type: 'port', def: 8080, group: 'Server', desc: 'TCP port to listen on. Hosting platforms usually set this for you.' },
@@ -49,11 +49,16 @@ const SPEC = [
   { name: 'CORE_ADMIN_APIKEY', type: 'apikey', def: 'none', group: 'Accounts', desc: 'X-API-Key of the admin account. Default: none (admin uses Basic or WS-Security only).' },
 
   { name: 'CORE_SEED_CUSTOMERS', type: 'int', min: 3, max: 500, def: 30, group: 'Demo data', desc: 'How many customers the demo data set has (3 to 500). C1001 to C1003 are hand-made; the rest are generated deterministically, each account with a realistic history of dozens of transactions. The same number always gives the same data. 3 is the smallest set; applies at start-up and on every reset.' },
+  { name: 'CORE_SEED_ASOF', type: 'asof', def: 'fixed', group: 'Demo data', desc: 'Which date the demo data is "as of". fixed = the built-in data set, newest transactions on 2026-12-08 (what the tests and captured fixtures expect). today = every transaction date is moved forward so the newest history ends on the current day, used when the data is created from the seed: at first start-up, on every start without saved data, and on every reset (saved data is moved forward only by CORE_ROLL_ON_START or the refresh-dates API). A date such as 20270115 does the same for that day (not earlier than 20261208). Amounts, balances and IDs never change.' },
+  { name: 'CORE_DATA_FILE', type: 'path', def: '', group: 'Demo data', desc: 'File that keeps the data between restarts (JSON, written atomically after every change). Empty = off: data lives in memory and every restart reseeds. If the file exists it is loaded instead of reseeding (CORE_SEED_CUSTOMERS then applies only to the next reset); if it does not exist it is created from the seed. A file that cannot be read or written stops the start-up. On hosts with an ephemeral file system (for example Render without a persistent disk) point this at the mounted disk, or the file is lost on every restart. POST /admin/reset reseeds and overwrites it.' },
+  { name: 'CORE_ROLL_ON_START', type: 'bool', def: false, group: 'Demo data', desc: 'When saved data (CORE_DATA_FILE or CORE_TURSO_URL) is loaded on a later day than it is dated, move its transaction dates forward to today automatically. Default false: a restart never changes the data, so a host that restarts often (an idle Render Free service) leaves it alone; refresh the dates yourself with POST /admin/refresh-dates or the Refresh dates button in the web app. Has no effect without saved data.' },
+  { name: 'CORE_TURSO_URL', type: 'tursourl', def: '', group: 'Demo data', desc: 'Keep the data in a Turso (libSQL) database instead of a file, so it survives restarts on hosts with no persistent disk (for example the Render Free plan). The database URL from "turso db show <name> --url" (the https:// form from --http-url works too), such as libsql://mydb-myorg.turso.io. The data is one compressed row in a table named core_state, created on first use; saved after every change, loaded at start-up (then CORE_SEED_CUSTOMERS applies only to the next reset). Needs CORE_TURSO_AUTH_TOKEN. Use either this or CORE_DATA_FILE, not both. If the database cannot be reached or rejects the token the start-up stops.' },
+  { name: 'CORE_TURSO_AUTH_TOKEN', type: 'token', def: '', group: 'Demo data', desc: 'Auth token for CORE_TURSO_URL, from "turso db tokens create <name>". Treat it like a password: set it as an environment variable on the host, never commit it. Not needed only for a local sqld on http://.' },
   { name: 'CORE_DEBUG', type: 'bool', def: false, group: 'Operations', desc: 'Log every SOAP request body (passwords masked) and the full reason for each rejected call.' },
   { name: 'CORE_MAX_BODY_BYTES', type: 'int', min: 1024, max: 104857600, def: 1000000, group: 'Operations', desc: 'Largest request body accepted, in bytes. Larger requests get HTTP 413.' },
 ];
 const SPEC_BY_NAME = Object.fromEntries(SPEC.map((v) => [v.name, v]));
-const SECRET_TYPES = new Set(['secret', 'apikey']);
+const SECRET_TYPES = new Set(['secret', 'apikey', 'token']);
 // Settings that exist only as real environment variables or flags (they cannot be set inside the .env file itself)
 const ENV_ONLY = ['CORE_ENV_FILE'];
 
@@ -149,6 +154,35 @@ const PARSERS = {
     return { value: (u.origin + u.pathname).replace(/\/+$/, '') };
   },
   path: (raw) => ({ value: raw.trim() }),
+  tursourl: (raw) => {
+    const v = raw.trim();
+    const m = /^([a-z]+):\/\/(.+)$/i.exec(v);
+    if (!m) return { error: 'must be a database URL such as libsql://mydb-myorg.turso.io' };
+    const scheme = m[1].toLowerCase();
+    const proto = { libsql: 'https', wss: 'https', https: 'https', ws: 'http', http: 'http' }[scheme];
+    if (!proto) return { error: 'must start with libsql://, https:// (or http:// for a local sqld), not ' + scheme + '://' };
+    let u;
+    try { u = new URL(proto + '://' + m[2]); } catch (e) { return { error: 'is not a valid URL' }; }
+    if (u.username || u.password) return { error: 'must not contain a user name or password; the token goes in CORE_TURSO_AUTH_TOKEN' };
+    if (u.search || u.hash) return { error: 'must not contain a query string or fragment' };
+    const p = u.pathname.replace(/\/v2\/pipeline\/?$/, '').replace(/\/+$/, '');
+    return { value: u.origin + p };
+  },
+  token: (raw) => {
+    const v = raw.trim();
+    if (!/^[A-Za-z0-9._~+/=-]{8,4096}$/.test(v)) return { error: 'must be 8 to 4096 characters from a Turso token (letters, digits and . _ ~ + / = -); check for a stray quote or line break' };
+    return { value: v };
+  },
+  asof: (raw) => {
+    const v = raw.trim().toLowerCase();
+    if (v === 'fixed' || v === 'today') return { value: v };
+    if (!/^\d{8}$/.test(v)) return { error: 'must be fixed, today or a date written YYYYMMDD (for example 20270115)' };
+    const d = new Date(Date.UTC(+v.slice(0, 4), +v.slice(4, 6) - 1, +v.slice(6, 8)));
+    const back = String(d.getUTCFullYear()) + String(d.getUTCMonth() + 1).padStart(2, '0') + String(d.getUTCDate()).padStart(2, '0');
+    if (back !== v) return { error: 'is not a real calendar date' };
+    if (v < '20261208') return { error: 'must not be earlier than 20261208, the date the built-in data ends on' };
+    return { value: v };
+  },
   realm: (raw) => (/^[A-Za-z0-9 ._-]{1,60}$/.test(raw) ? { value: raw } : { error: 'must be 1 to 60 characters: letters, digits, space, dot, underscore, hyphen' }),
   user: (raw) => (/^[A-Za-z0-9._@-]{1,64}$/.test(raw.trim()) ? { value: raw.trim() } : { error: 'must be 1 to 64 characters: letters, digits, dot, underscore, at sign, hyphen (no colon or spaces)' }),
   secret: (raw) => {
@@ -314,6 +348,10 @@ function loadConfig(options) {
     if (a.password && a.password !== d.password && a.password.length < 8) warnings.push('CORE_' + a.id + '_PASSWORD is shorter than 8 characters');
   }
 
+  if (values.CORE_DATA_FILE && values.CORE_TURSO_URL) errors.push('CORE_DATA_FILE and CORE_TURSO_URL are both set; choose one place to keep the data');
+  if (values.CORE_TURSO_URL && values.CORE_TURSO_URL.startsWith('https://') && !values.CORE_TURSO_AUTH_TOKEN) errors.push('CORE_TURSO_URL is set but CORE_TURSO_AUTH_TOKEN is not (create one with: turso db tokens create <database-name>)');
+  if (values.CORE_TURSO_AUTH_TOKEN && !values.CORE_TURSO_URL) warnings.push('CORE_TURSO_AUTH_TOKEN is set but CORE_TURSO_URL is not, so it is ignored');
+
   const resolvePath = (v, fallbackName) => (v ? path.resolve(cwd, v) : path.join(baseDir, fallbackName));
   const config = {
     port: values.PORT,
@@ -328,6 +366,11 @@ function loadConfig(options) {
     realm: values.CORE_AUTH_REALM,
     wsseSkewMs: values.CORE_WSSE_CLOCK_SKEW_SECONDS * 1000,
     seedCustomers: values.CORE_SEED_CUSTOMERS,
+    seedAsOf: values.CORE_SEED_ASOF,
+    rollOnStart: values.CORE_ROLL_ON_START,
+    tursoUrl: values.CORE_TURSO_URL || '',
+    tursoToken: values.CORE_TURSO_AUTH_TOKEN || '',
+    dataFile: values.CORE_DATA_FILE ? path.resolve(cwd, values.CORE_DATA_FILE) : '',
     debug: values.CORE_DEBUG,
     maxBody: values.CORE_MAX_BODY_BYTES,
     accounts,
@@ -352,7 +395,7 @@ function describeConfig(loaded) {
     const v = loaded.values[spec.name];
     let shown;
     if (spec.type === 'secret') shown = '******** (' + String(v).length + ' characters)';
-    else if (spec.type === 'apikey') shown = v ? '******** (' + v.length + ' characters)' : 'none';
+    else if (spec.type === 'apikey' || spec.type === 'token') shown = v ? '******** (' + v.length + ' characters)' : (spec.type === 'token' ? '(empty)' : 'none');
     else if (v === '' || v === undefined) shown = '(empty)';
     else shown = String(v);
     rows.push({ name: spec.name, shown, source: loaded.sources[spec.name] });

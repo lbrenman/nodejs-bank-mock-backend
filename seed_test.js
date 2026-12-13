@@ -3,7 +3,7 @@
  * Tests for seed.js (the demo data generator). Pure unit tests, no server needed:  node seed_test.js
  */
 'use strict';
-const { buildSeed, MIN_CUSTOMERS, MAX_CUSTOMERS, DEFAULT_CUSTOMERS } = require('./seed');
+const { buildSeed, rollForward, ANCHOR, MIN_CUSTOMERS, MAX_CUSTOMERS, DEFAULT_CUSTOMERS } = require('./seed');
 
 let passes = 0;
 let failures = 0;
@@ -124,6 +124,59 @@ check('every account type, direction and transaction type the system supports ap
 })());
 const t0 = Date.now(); buildSeed({ customers: 500 });
 check('the largest set (500 customers) builds in well under a second', Date.now() - t0 < 1000, Date.now() - t0);
+
+// ------------------------------------------------------------------ fresh dates (asOf) and rollForward
+{
+  const base = buildSeed({ customers: 40 });
+  const all = (st) => Object.values(st.txns).flat();
+  const newest = (st) => all(st).map((t) => t.PostDate).sort().pop();
+  const asOf = '20270115';                                  // 38 days after the anchor
+  const fresh = buildSeed({ customers: 40, asOf });
+  check('asOf: the newest transaction in the whole data set lands on or before the as-of date', newest(fresh) <= asOf && newest(fresh) >= '20270105', newest(fresh));
+  check('asOf: every transaction date moved by exactly the same number of days (38)', Object.keys(base.txns).every((a) => base.txns[a].every((t, i) => {
+    const f = fresh.txns[a][i].PostDate;
+    return Math.round((Date.UTC(+f.slice(0, 4), +f.slice(4, 6) - 1, +f.slice(6, 8)) - Date.UTC(+t.PostDate.slice(0, 4), +t.PostDate.slice(4, 6) - 1, +t.PostDate.slice(6, 8))) / 86400000) === 38;
+  })));
+  check('asOf: amounts, running balances, IDs, descriptions and order are untouched', Object.keys(base.txns).every((a) => base.txns[a].every((t, i) => {
+    const f = fresh.txns[a][i]; return f.TxnId === t.TxnId && f.AmtCents === t.AmtCents && f.RunBalCents === t.RunBalCents && f.Descr === t.Descr && f.DrCrInd === t.DrCrInd && f.TxnType === t.TxnType;
+  })));
+  check('asOf: accounts, customers and counters are identical (balances, open dates, birth dates)', JSON.stringify(fresh.accounts) === JSON.stringify(base.accounts) && JSON.stringify(fresh.customers) === JSON.stringify(base.customers) && fresh.txnCounter === base.txnCounter);
+  check('asOf: every history still reconciles and never goes negative', Object.values(fresh.accounts).every((a) => { const l = fresh.txns[a.AcctNum]; return l.length > 0 && l[l.length - 1].RunBalCents === a.CurrBalCents && l.every((t) => t.RunBalCents >= 0); }));
+  check('asOf: dates stay in chronological order and are real calendar dates', Object.values(fresh.txns).every((l) => l.every((t, i) => /^\d{8}$/.test(t.PostDate) && (i === 0 || l[i - 1].PostDate <= t.PostDate))));
+  check('asOf: no transaction is dated before its account opened', Object.values(fresh.accounts).every((a) => fresh.txns[a.AcctNum].every((t) => t.PostDate >= a.OpenDate)));
+  check('asOf: the hand-made balances do not move (C1001 checking $2,543.12 current, $2,493.12 available)', fresh.accounts['1000123456'].CurrBalCents === 254312 && fresh.accounts['1000123456'].AvailBalCents === 249312);
+  check('asOf: the same inputs give byte-identical data (deterministic)', JSON.stringify(fresh) === JSON.stringify(buildSeed({ customers: 40, asOf })));
+  check('asOf equal to the anchor, earlier than it, missing or invalid gives the fixed data set', [ANCHOR, '20250101', undefined, null, 'tomorrow', '20261340', 20270115].every((v) => JSON.stringify(buildSeed({ customers: 40, asOf: v })) === JSON.stringify(base)));
+  check('the fixed data set ends on the anchor day (20261208 or earlier)', newest(base) <= ANCHOR && ANCHOR === '20261208');
+  const rf = JSON.parse(JSON.stringify(base)); rollForward(rf, 38);
+  check('rollForward(state, 38) equals buildSeed with the later asOf', JSON.stringify(rf) === JSON.stringify(fresh));
+  const back = JSON.parse(JSON.stringify(fresh)); rollForward(back, -38);
+  check('rollForward is reversible', JSON.stringify(back) === JSON.stringify(base));
+  const none = JSON.parse(JSON.stringify(base)); rollForward(none, 0); rollForward(none, 1.5); rollForward(none, NaN);
+  check('rollForward ignores zero and non-whole values', JSON.stringify(none) === JSON.stringify(base));
+  const leap = buildSeed({ customers: 3, asOf: '20280301' });
+  check('asOf across a leap day produces only real dates', Object.values(leap.txns).every((l) => l.every((t) => !isNaN(Date.UTC(+t.PostDate.slice(0, 4), +t.PostDate.slice(4, 6) - 1, +t.PostDate.slice(6, 8))) && new Date(Date.UTC(+t.PostDate.slice(0, 4), +t.PostDate.slice(4, 6) - 1, +t.PostDate.slice(6, 8))).toISOString().slice(0, 10).replace(/-/g, '') === t.PostDate)));
+}
+
+// ------------------------------------------------------------------ rollForward cap (live activity must not become future-dated)
+{
+  const st = buildSeed({ customers: 3 });
+  const acct = '1000123456';
+  const base = st.txns[acct].length;
+  // two "live" postings after the as-of day (20261208): one on 20261210, one on 20261213
+  st.txns[acct].push({ TxnId: 'T9000001', PostDate: '20261210', TxnType: 'XFR', DrCrInd: 'D', AmtCents: 100, Descr: 'LIVE A', RunBalCents: 0 });
+  st.txns[acct].push({ TxnId: 'T9000002', PostDate: '20261213', TxnType: 'XFR', DrCrInd: 'D', AmtCents: 100, Descr: 'LIVE B', RunBalCents: 0 });
+  const seededNewest = st.txns[acct][base - 1].PostDate;
+  rollForward(st, 5, '20261213');
+  const list = st.txns[acct];
+  check('rollForward with a cap: nothing is later than the cap', Object.values(st.txns).every((l) => l.every((t) => t.PostDate <= '20261213')));
+  check('rollForward with a cap: live postings land on the cap instead of in the future', list[base].PostDate === '20261213' && list[base + 1].PostDate === '20261213');
+  check('rollForward with a cap: dates stay in chronological order', Object.values(st.txns).every((l) => l.every((t, i) => i === 0 || l[i - 1].PostDate <= t.PostDate)));
+  check('rollForward with a cap: the seeded history still moved by exactly 5 days', st.txns[acct][base - 1].PostDate === '20261210' && seededNewest === '20261205', [seededNewest, st.txns[acct][base - 1].PostDate]);
+  const plain = buildSeed({ customers: 3 }); rollForward(plain, 5, 'garbage');
+  const plain2 = buildSeed({ customers: 3 }); rollForward(plain2, 5);
+  check('rollForward ignores an invalid cap', JSON.stringify(plain) === JSON.stringify(plain2));
+}
 
 console.log('\n' + passes + ' passed, ' + failures + ' failed');
 process.exit(failures ? 1 : 0);
