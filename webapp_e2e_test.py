@@ -61,7 +61,7 @@ with sync_playwright() as p:
         return ctx, pg
     def login(pg, creds, remember=False):
         pg.fill("#loginUser", creds[0]); pg.fill("#loginPass", creds[1])
-        if remember: pg.check("#remember")
+        (pg.check if remember else pg.uncheck)("#remember")   # the box is ticked by default; tests say what they mean
         pg.click("#loginBtn")
     def toasts(pg): return [t.inner_text() for t in pg.locator("#toasts .toast").all()]
     def wait_toast(pg, text, timeout=4000):
@@ -269,12 +269,12 @@ with sync_playwright() as p:
 
     # ---------------- remember-me, 401 handling, sign out
     pg.reload(); pg.wait_for_selector("#custList .row")
-    check("'Stay signed in in this tab' survives a reload", pg.is_visible("#appView") and "demo_admin" in pg.inner_text("#who"))
+    check("'Keep me signed in' survives a reload", pg.is_visible("#appView") and "demo_admin" in pg.inner_text("#who"))
     pg.route("**/api/v1/customers", lambda r: r.fulfill(status=401, content_type="application/json", body='{"RespCode":"63","RespMsg":"Authentication failed"}'))
     pg.click("#reloadBtn")
     pg.wait_for_selector("#loginView:not([hidden])")
     check("a 401 from the server returns to sign-in with an explanation", "did not accept your sign-in" in pg.inner_text("#loginError") and not pg.is_visible("#appView"))
-    check("...and forgets the saved session", pg.evaluate("sessionStorage.getItem('coreLedgerAuth')") is None)
+    check("...and forgets the saved session", pg.evaluate("localStorage.getItem('coreLedgerAuth')") is None and pg.evaluate("sessionStorage.getItem('coreLedgerAuth')") is None)
     pg.unroute("**/api/v1/customers")
     login(pg, ADMIN); pg.wait_for_selector("#custList .row")
     pg.click("#signOutBtn"); pg.wait_for_selector("#loginView:not([hidden])")

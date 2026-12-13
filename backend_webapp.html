@@ -77,6 +77,7 @@ button, input, select { font: inherit; color: inherit; }
 .keepinfo.bad { color: var(--red); }
 .login #loginWsseRow { margin: -4px 0 12px; }
 .login .field .help { margin-top: 4px; }
+.login > form > .help { color: var(--soft); font-size: 12px; margin: -2px 0 6px; }
 
 /* ---------- buttons and fields ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; padding: 5px 12px; border: 1px solid var(--rule-strong); border-radius: 3px; background: var(--sheet); cursor: pointer; white-space: nowrap; }
@@ -358,7 +359,8 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
       <select id="loginProto"><option value="rest">REST (JSON)</option><option value="soap11">SOAP 1.1 (XML)</option><option value="soap12">SOAP 1.2 (XML)</option></select>
       <div class="help">The same legacy core over REST or SOAP. You can switch after signing in.</div></div>
     <label class="check" id="loginWsseRow" hidden><input type="checkbox" id="loginWsse"> Send the password as a WS-Security UsernameToken (SOAP only)</label>
-    <label class="check"><input type="checkbox" id="remember"> Keep me signed in for this browser tab</label>
+    <label class="check"><input type="checkbox" id="remember" checked> Keep me signed in on this device</label>
+    <div class="help" id="rememberHelp">Saves your sign-in in this browser, as plain text, until you sign out, even after you close the tab or the browser. Untick this on a shared computer.</div>
     <div class="actions">
       <button class="btn primary" type="submit" id="loginBtn">Sign in</button>
       <button class="btn quiet" type="button" id="toggleKey">Use an API key instead</button>
@@ -748,10 +750,27 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     return res;
   }
 
-  /* ---- protocol choice: login form, header selector, remembered for this browser tab ---- */
+  /* ---- what is remembered on this device ----
+     Sign-in (only if "Keep me signed in" is ticked) and the protocol choice live in localStorage, so they survive closing
+     the tab and restarting the browser. Older versions kept them in sessionStorage; that is still read once and then moved. */
+  const AUTH_KEY = 'coreLedgerAuth', PROTO_KEY = 'coreLedgerProto';
+  function readStored(key) {
+    for (const area of ['localStorage', 'sessionStorage']) {
+      try { const v = JSON.parse(window[area].getItem(key) || 'null'); if (v) return v; } catch (e) { /* storage unavailable or damaged */ }
+    }
+    return null;
+  }
+  function writeStored(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); try { sessionStorage.removeItem(key); } catch (e) { /* ignore */ } return; } catch (e) { /* localStorage blocked: fall back to this tab only */ }
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage unavailable */ }
+  }
+  function forgetStored(key) {
+    for (const area of ['localStorage', 'sessionStorage']) { try { window[area].removeItem(key); } catch (e) { /* storage unavailable */ } }
+  }
+
+  /* ---- protocol choice: login form, header selector, remembered on this device ---- */
   function loadProto() {
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem('coreLedgerProto') || 'null'); } catch (e) { saved = null; }
+    const saved = readStored(PROTO_KEY);
     const asked = new URLSearchParams(location.search).get('protocol'); // e.g. /backend_webapp?protocol=soap12
     const t = PROTO_LABEL[asked] ? asked : saved && PROTO_LABEL[saved.t] ? saved.t : 'rest';
     state.transport = t;
@@ -763,7 +782,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
     $('#loginWsse').checked = state.wsse; $('#wsseSel').checked = state.wsse;
     $('#loginWsseRow').hidden = !(soap && !useKey);
     $('#wsseRow').hidden = !(soap && state.auth && state.auth.header === 'Authorization');
-    try { sessionStorage.setItem('coreLedgerProto', JSON.stringify({ t: state.transport, w: state.wsse })); } catch (e) { /* storage unavailable */ }
+    writeStored(PROTO_KEY, { t: state.transport, w: state.wsse });
   }
   function setProto(t) { state.transport = t; if (t === 'rest') state.wsse = false; syncProtoUi(); }
 
@@ -786,7 +805,7 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   function signOut(message) {
     state.auth = null; state.me = null; state.customers = []; state.accounts = []; state.txns = [];
     state.selCust = state.selAcct = state.selTxn = null; state.inspector = null; state.dirty = false;
-    try { sessionStorage.removeItem('coreLedgerAuth'); } catch (e) { /* storage unavailable */ }
+    forgetStored(AUTH_KEY);
     keep.on = false; saveKeep(); keepApply(); // signing out ends the keep-alive
     closeMenu(); setScreen('list');
     showLogin(message);
@@ -795,10 +814,10 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   async function attemptLogin(auth, remember) {
     state.auth = auth;
     const r = await api('GET', '/api/v1/me', undefined, { keepSession: true });
-    if (r.status === 0) { state.auth = null; return { ok: false, message: 'Cannot reach the server at ' + location.origin + '. Check that it is running.' }; }
-    if (!r.ok) { state.auth = null; return { ok: false, message: r.status === 401 ? (auth.header === 'X-API-Key' ? 'That API key was not accepted.' : 'That user name and password were not accepted. Check them and try again.') : 'The server answered ' + r.status + ': ' + ((r.data && r.data.RespMsg) || 'unexpected response') + '.' }; }
+    if (r.status === 0) { state.auth = null; return { ok: false, status: 0, message: 'Cannot reach the server at ' + location.origin + '. Check that it is running.' }; }
+    if (!r.ok) { state.auth = null; return { ok: false, status: r.status, message: r.status === 401 ? (auth.header === 'X-API-Key' ? 'That API key was not accepted.' : 'That user name and password were not accepted. Check them and try again.') : 'The server answered ' + r.status + ': ' + ((r.data && r.data.RespMsg) || 'unexpected response') + '.' }; }
     state.me = r.data;
-    try { if (remember) sessionStorage.setItem('coreLedgerAuth', JSON.stringify(auth)); else sessionStorage.removeItem('coreLedgerAuth'); } catch (e) { /* storage unavailable */ }
+    if (remember) writeStored(AUTH_KEY, auth); else forgetStored(AUTH_KEY);
     return { ok: true };
   }
   async function enterApp() {
@@ -1497,14 +1516,19 @@ dialog::backdrop { background: rgba(10, 16, 20, 0.5); }
   (async function init() {
     loadProto();
     syncProtoUi();
-    let saved = null;
-    try { saved = JSON.parse(sessionStorage.getItem('coreLedgerAuth') || 'null'); } catch (e) { saved = null; }
+    const saved = readStored(AUTH_KEY);
     if (saved && saved.header && saved.value) {
       const r = await attemptLogin(saved, true);
       if (r.ok) { await enterApp(); return; }
+      if (r.status === 401) { forgetStored(AUTH_KEY); showLogin('Your saved sign-in was not accepted (the password or key may have changed). Please sign in again.'); return; }
+      showLogin(r.message + ' Your saved sign-in is kept; reload the page to try again.'); return;   // not reachable: do not throw the saved sign-in away
     }
     showLogin('');
   })();
+  // Signing out in one tab signs out the others (unless they hold unsaved edits).
+  window.addEventListener('storage', function (e) {
+    if (e.key === AUTH_KEY && e.newValue === null && state.auth && !state.dirty) signOut('You signed out in another tab.');
+  });
 })();
 </script>
 </body>

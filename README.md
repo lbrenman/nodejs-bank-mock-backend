@@ -301,8 +301,14 @@ mock: no build step, no libraries, no external requests.
   middle; an inspector on the right. Creating, editing and deleting all happen in the inspector, with inline
   validation. Each coded field shows how the core stores it ("stored as 254312 cents", "stored as 20120305",
   "stored as A"), which is exactly what your iPaaS mapping has to translate.
-- **Signing in.** User name and password (HTTP Basic), or an API key. "Keep me signed in for this browser tab" keeps the
-  credentials in that tab's session storage only; otherwise they live in memory and a reload signs you out.
+- **Signing in.** User name and password (HTTP Basic), or an API key. **Keep me signed in on this device** is ticked by
+  default: the sign-in (and your REST/SOAP choice) is saved in the browser's local storage, so a reload, a new tab, closing
+  the browser and coming back later all open straight into the app. It is stored **as plain text**, readable by anyone who can
+  use that browser profile; untick the box on a shared computer and nothing is saved (a reload then signs you out).
+  **Sign out** deletes it, and signs out your other open tabs too (a tab with unsaved edits is left alone). If the saved
+  sign-in is later rejected (a changed password or key) it is deleted and you are asked to sign in again; if the server
+  just cannot be reached it is kept and a reload tries again. Keep-alive and the activity panel size are not saved: they
+  last for the tab.
 - **Roles.** `admin` can create, edit and delete anything and reset the data. `teller` can browse and use
   **Transfer money**. `reader` can browse (SSNs are masked). Buttons the role cannot use are disabled and say why.
 - **Safe by default.** Unsaved edits ask before being discarded. Deleting a customer with accounts, or an account
@@ -1224,6 +1230,7 @@ node seed_test.js         # the demo data generator (no server needed)
 node crud_test.js         # CRUD over REST and SOAP, its rules, paging, and the web app page
 node smoke_test.js        # the SOAP, REST and security behaviour
 node persist_test.js      # CORE_DATA_FILE and CORE_SEED_ASOF against real server processes (ports 8144-8149)
+python3 webapp_remember_test.py   # stay-signed-in: localStorage, new tabs, browser restart, sign-out, rejected or unreachable restore (port 8174)
 python3 webapp_mobile_test.py     # the page on phones: every screen at 390, 360 and 320px, navigation, touch sizes, sideways phone, desktop unchanged (port 8172)
 python3 webapp_keepalive_test.py  # the Keep alive toggle (Playwright fake clock, counts real /health requests; port 8171)
 python3 webapp_refresh_test.py   # the Refresh dates button and the "Dates as of" text in headless Chromium (Playwright; port 8170)

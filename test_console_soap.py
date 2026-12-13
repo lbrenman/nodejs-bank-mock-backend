@@ -164,6 +164,8 @@ class Session:
                 p.check('#loginWsse')
         if remember:
             p.check('#remember')
+        else:
+            p.uncheck('#remember')   # ticked by default since the sign-in is kept on the device
         p.click('#loginBtn')
         p.wait_for_selector('#custList button.row, #loginError:not([hidden])', timeout=20000)
         if p.locator('#loginError').is_visible():
@@ -618,7 +620,7 @@ def g_switch(core, browser, shots, **_):
     check('switch: after the switch, only REST calls are made', later and all(r['path'].startswith('/api/v1/') for r in later), [r['path'] for r in later][:3])
     check('switch: no page errors', not s.errors, s.errors)
     s.close()
-    # remembered for the tab: sign-in kept + protocol kept across a reload
+    # remembered on the device: sign-in kept + protocol kept across a reload
     s = Session(browser, core)
     s.login(ADMIN, proto='soap12', remember=True)
     s.page.reload()
