@@ -60,6 +60,8 @@ so the same behaviour can be set permanently in `.env` or an environment variabl
 | Refresh the dates, keep the data | `POST /admin/refresh-dates` (admin only; also the **Refresh dates** button in the web app) |
 | Web app (view and edit the data) | `http://localhost:8080/backend_webapp` |
 
+![image](images/backend-web-app.png)
+
 The WSDL's endpoint address is rewritten to match the URL you fetched it from, and it honours
 `X-Forwarded-Proto`, so it stays correct behind an ngrok/cloudflared tunnel (https). To pin it to a fixed
 public address instead, set `CORE_PUBLIC_URL`.
